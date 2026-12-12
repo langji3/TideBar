@@ -34,7 +34,8 @@ internal static class Native
     [DllImport("user32")] internal static extern bool SetForegroundWindow(nint h);
     [DllImport("user32")] internal static extern bool IsWindow(nint h);
     [DllImport("user32")] internal static extern bool IsIconic(nint h);
-    [DllImport("user32")] internal static extern bool IsZoomed(nint h);
+    [DllImport("user32")] static extern bool GetClientRect(nint h, out Bounds box);
+    [DllImport("user32")] static extern bool ClientToScreen(nint h, ref Drawing.Point point);
     [DllImport("user32")] internal static extern bool IsWindowVisible(nint h);
     [DllImport("user32")] internal static extern nint GetWindow(nint h, uint which);
     [DllImport("user32", EntryPoint = "GetWindowLongPtrW")] internal static extern nint Style(nint h, int index);
@@ -55,6 +56,7 @@ internal static class Native
     [DllImport("user32")] internal static extern bool DeregisterShellHookWindow(nint h);
     [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int RegisterWindowMessage(string name);
     [DllImport("dwmapi")] internal static extern int DwmGetWindowAttribute(nint h, int id, out int attr, int size);
+    [DllImport("dwmapi", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmGetFrame(nint h, int id, out Bounds bounds, int size);
     [DllImport("user32")] internal static extern nint GetKeyboardLayout(int thread);
     [DllImport("kernel32", CharSet = CharSet.Unicode)] internal static extern nint OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32")] internal static extern bool CloseHandle(nint handle);
@@ -111,13 +113,31 @@ internal static class Native
         if (IsIconic(window)) ShowWindowAsync(window, 9);
         SetForegroundWindow(window);
     }
-    internal static bool FullScreen(nint h, Drawing.Rectangle screen)
+    internal static Drawing.Rectangle VisibleFrame(nint h, Bounds fallback)
     {
-        if (h == 0 || IsIconic(h) || Pid(h) == CurrentPid || !GetWindowRect(h, out var r)) return false;
-        if (r.Left > screen.Left || r.Top > screen.Top || r.Right < screen.Right || r.Bottom < screen.Bottom) return false;
-        if (Class(h) is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Windows.UI.Core.CoreWindow" or "XamlExplorerHostIslandWindow") return false;
-        // Maximized windows with a caption can extend beyond the monitor by the resize border.
-        return ((long)Style(h, -16) & 0x00C00000) == 0;
+        if (DwmGetFrame(h, 9, out var b, Marshal.SizeOf<Bounds>()) != 0 || b.Width <= 0 || b.Height <= 0)
+            b = fallback;
+        return Drawing.Rectangle.FromLTRB(b.Left, b.Top, b.Right, b.Bottom);
+    }
+    internal static bool IsApplicationWindow(nint h)
+    {
+        if (h == 0 || Pid(h) == CurrentPid || IsIconic(h) || !IsWindowVisible(h)) return false;
+        return Class(h) is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
+            or "Windows.UI.Core.CoreWindow" or "XamlExplorerHostIslandWindow" or "NotifyIconOverflowWindow"
+            or "TopLevelWindowForOverflowXamlIsland");
+    }
+    internal static bool FullScreen(nint h, Drawing.Rectangle screen) =>
+        IsApplicationWindow(h) && CoversMonitor(h, screen);
+    internal static bool CoversMonitor(nint h, Drawing.Rectangle screen)
+    {
+        if (!GetWindowRect(h, out var r) ||
+            r.Left > screen.Left || r.Top > screen.Top || r.Right < screen.Right || r.Bottom < screen.Bottom)
+            return false;
+        // A borderless F11 window may retain its caption style. Compare actual
+        // client bounds instead of the invisible resize border of a maximized window.
+        var origin = new Drawing.Point();
+        return GetClientRect(h, out var client) && ClientToScreen(h, ref origin) &&
+            new Drawing.Rectangle(origin.X, origin.Y, client.Width, client.Height).Contains(screen);
     }
     internal static void Open(string file, string args = "")
     {

@@ -38,7 +38,7 @@ internal sealed class Tile : Grid
     {
         owner = strip;
         Model = model;
-        Height = 48;
+        FitHeight(strip.Height);
         Background = Brushes.Transparent;
         contents.IsHitTestVisible = false;
         contents.RenderTransformOrigin = new(.5, .5);
@@ -96,9 +96,15 @@ internal sealed class Tile : Grid
         MouseUp += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { tip.IsOpen = false; Model.Middle?.Invoke(); e.Handled = true; } };
         MouseWheel += (_, e) => { if (Model.Wheel != null) { Model.Wheel(e.Delta); e.Handled = true; } };
     }
+    public void FitHeight(double height)
+    {
+        Height = height;
+        marker.Margin = new(0, 0, 0, height < BottomBand.Normal ? 1.5 : 3.5);
+    }
     public void Bind(Cell model, bool refresh)
     {
         Model = model; Width = model.Width;
+        if (Height != owner.Height) FitHeight(owner.Height);
         if (caption.Text != model.Tooltip)
         {
             caption.Text = model.Tooltip;
@@ -173,6 +179,14 @@ internal sealed class Strip : Grid
         MouseLeave += (_, _) => Tween(hover, OpacityProperty, 0, 135);
         MouseRightButtonUp += (_, e) => { if (!e.Handled) Options(); };
         Surface(false);
+    }
+    public void FitHeight(int height)
+    {
+        if (Height == height) return;
+        Height = Row.Height = height;
+        selection.Height = hover.Height = Math.Min(36, height - 8);
+        selection.CornerRadius = hover.CornerRadius = new(Radius - (height - selection.Height) / 2);
+        foreach (var tile in Tiles) tile.FitHeight(height);
     }
     protected override Size ArrangeOverride(Size available)
     {

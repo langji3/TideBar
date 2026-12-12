@@ -132,18 +132,40 @@ internal sealed partial class Controller : IDisposable
         return 0;
     }
     bool refreshScan;
-    int shownGap = -1;
-    int CurrentGap()
+    BottomBand? shownBand;
+    (int Dock, int Tray, BottomBand Band) Placement(nint fg)
     {
         var work = Forms.Screen.PrimaryScreen?.WorkingArea ?? screen;
-        int reserved = (int)Math.Floor((screen.Bottom - work.Bottom) / dpi);
-        if (preview) return prefs.Gap + Math.Max(52, reserved);
-        var h = GetForegroundWindow();
-        if (Menus.Open || Mouse.Captured != null || Main.IsMouseOver || Tray.IsMouseOver)
-            return shownGap >= 0 ? shownGap : prefs.Gap;
-        bool maximized = IsZoomed(h) && GetWindowRect(h, out var box) &&
-            box.Left <= screen.Left && box.Right >= screen.Right && box.Bottom >= work.Bottom;
-        return Arrangement.Clearance(prefs.Gap, reserved, maximized);
+        var plan = Arrangement.Plan(Math.Floor(screen.Width / dpi), Main.Length, Tray.Length);
+        int Left(int x) => screen.Left + (int)Math.Round(x * dpi);
+        int dockX = Left(plan.MainX), trayX = Left(plan.TrayX);
+        if (preview)
+        {
+            int bottom = Math.Min(work.Bottom, screen.Bottom - (int)Math.Ceiling(52 * dpi));
+            return (dockX, trayX, BottomBand.Fit(bottom, screen.Top, dpi, prefs.Gap));
+        }
+        var band = BottomBand.Measure(screen, work, dpi, prefs.Gap,
+            dockX, (int)Math.Round(Main.Length * dpi), trayX, (int)Math.Round(Tray.Length * dpi), clients, fg);
+        return (dockX, trayX, band);
+    }
+    void Position(nint fg, bool force = false)
+    {
+        var (x, tx, band) = Placement(fg);
+        if (band.Hidden)
+        {
+            // With system auto-hide there may be no reserved area. Only show
+            // on demand while the pointer is at the edge or interacting with us.
+            bool atEdge = GetCursorPos(out var pointer) && screen.Contains(pointer) &&
+                pointer.Y >= screen.Bottom - (shownBand is { Hidden: false } ?
+                    (int)Math.Ceiling((BottomBand.Normal + prefs.Gap + 3) * dpi) : 2);
+            if (atEdge || Menus.Open || Mouse.Captured != null)
+                band = BottomBand.Fit(screen.Bottom, screen.Top, dpi, prefs.Gap);
+        }
+        if (!force && shownBand == band) return;
+        shownBand = band;
+        if (band.Hidden) { dock.Conceal(); status.Conceal(); return; }
+        dock.Place(x, band.Top, band.Height, dpi, prefs.Blur);
+        status.Place(tx, band.Top, band.Height, dpi, prefs.Blur);
     }
     void Tick()
     {
@@ -173,7 +195,7 @@ internal sealed partial class Controller : IDisposable
             else Layout(true);
         }
         if (hidden) return;
-        if (shownGap != CurrentGap()) Layout(true);
+        Position(fg);
         if (fg != foreground) { foreground = fg; alerts.Remove(fg); Mark(false); }
         if ((refreshScan || ticks % 9 == 0) && !scanBusy) { refreshScan = false; RefreshApps(); }
         if (ticks % 40 == 0 && !infoBusy) RefreshStatus();
@@ -232,7 +254,7 @@ internal sealed partial class Controller : IDisposable
     {
         if (disposed) return;
         appWidth = prefs.Slot;
-        int width = (int)Math.Floor(screen.Width / dpi), height = (int)Math.Floor(screen.Height / dpi);
+        int width = (int)Math.Floor(screen.Width / dpi);
         bool small = width < 1290, tiny = width < 1000;
         var trayItems = StatusCells(small, tiny);
         Tray.Populate(trayItems);
@@ -249,14 +271,10 @@ internal sealed partial class Controller : IDisposable
         traySignature = Signature();
         Mark(true);
         if (!display || hidden || revealUntil != 0) return;
-        int gap = shownGap = CurrentGap();
-        var plan = Arrangement.Plan(width, height, gap, Main.Length, Tray.Length);
-        int y = screen.Top + (int)Math.Round(plan.Y * dpi);
-        dock.Place(screen.Left + (int)Math.Round(plan.MainX * dpi), y, dpi, prefs.Blur);
-        status.Place(screen.Left + (int)Math.Round(plan.TrayX * dpi), y, dpi, prefs.Blur);
-        if (previous.Count > 0)
+        Position(GetForegroundWindow(), true);
+        if (previous.Count > 0 && dock.Opened && GetWindowRect(dock.Handle, out var after))
         {
-            double x = screen.Left / dpi + plan.MainX;
+            double x = after.Left / dpi;
             foreach (var t in Main.Tiles)
             {
                 bool known = previous.TryGetValue(t.Model.Id, out double center);

@@ -23,13 +23,14 @@ internal sealed class FloatingWindow : Window
             return IntPtr.Zero;
         });
     }
-    internal void Place(int x, int y, double scale, bool glass)
+    internal void Place(int x, int y, int height, double scale, bool glass)
     {
-        var w = (int)Math.Round(Panel.Length * scale); var h = (int)Math.Round(48 * scale);
+        var w = (int)Math.Round(Panel.Length * scale); var h = (int)Math.Round(height * scale);
         glass = glass && !SystemParameters.HighContrast && !SystemParameters.IsRemoteSession;
         if (placement == (x, y, w, h, glass) && Opened && GetWindowRect(Handle, out var rect)
             && rect.Left == x && rect.Top == y && rect.Width == w && rect.Height == h) return;
-        Width = Panel.Length; Height = 48; Left = x / scale; Top = y / scale;
+        Panel.FitHeight(height);
+        Width = Panel.Length; Height = height; Left = x / scale; Top = y / scale;
         // Keep every pixel in the same per-pixel alpha layer. A compositor accent
         // on the HWND can tint even fully transparent pixels outside WPF's clip.
         if (!Opened || placement.glass != glass) Panel.Surface(glass);
@@ -50,16 +51,14 @@ internal sealed class FloatingWindow : Window
     }
 }
 
-internal record Arrangement(int MainX, int TrayX, int Y)
+internal record Arrangement(int MainX, int TrayX)
 {
-    internal static int Clearance(int gap, int reserved, bool maximized) =>
-        maximized ? Math.Min(gap, Math.Max(0, reserved - 48)) : gap;
     // Compute in device-independent pixels. Keep centered while possible, then use left hand slack.
-    internal static Arrangement Plan(double width, int height, int gap, int mainWidth, int trayWidth)
+    internal static Arrangement Plan(double width, int mainWidth, int trayWidth)
     {
         int edge = 8, space = 12;
         int right = (int)Math.Floor(width) - edge - trayWidth;
         int x = (int)Math.Round((width - mainWidth) / 2);
-        return new(Math.Max(edge, Math.Min(x, right - space - mainWidth)), right, height - 48 - gap);
+        return new(Math.Max(edge, Math.Min(x, right - space - mainWidth)), right);
     }
 }

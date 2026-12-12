@@ -55,7 +55,7 @@ internal sealed partial class Controller
         {
             var size = new Size(view.Width, view.Height);
             view.Measure(size); view.Arrange(new Rect(size)); view.UpdateLayout();
-            var b = new RenderTargetBitmap(view.Length * 2, 96, 192, 192, PixelFormats.Pbgra32);
+            var b = new RenderTargetBitmap(view.Length * 2, (int)(size.Height * 2), 192, 192, PixelFormats.Pbgra32);
             b.Render(view);
             var png = new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(b));
@@ -65,10 +65,7 @@ internal sealed partial class Controller
         var lines = new List<string>();
         CheckCorners(Main, dir, "dock", lines);
         CheckCorners(Tray, dir, "tray", lines);
-        if (Arrangement.Clearance(8, 48, true) != 0 || Arrangement.Clearance(8, 58, true) != 8 ||
-            Arrangement.Clearance(8, 48, false) != 8 || Arrangement.Clearance(16, 54, true) != 6)
-            throw new InvalidOperationException("Maximized work area");
-        lines.Add("OK: desktop gap and maximized work area.");
+        CheckWorkArea(lines);
         string config = Path.Combine(dir, "test-" + Guid.NewGuid().ToString("N") + ".json");
         var test = new Preferences { Added = [new Pin("sample", "a", "测试", "shell:AppsFolder\\sample")], Order = ["sample", "b"], Slot = 46, Weather = false };
         test.Save(config); test.Gap = 16; test.Save(config);
@@ -94,15 +91,65 @@ internal sealed partial class Controller
                     while (list.Count < count) list.Add(new("test" + list.Count, slot, "", () => new Grid(), () => { }));
                     var fit = Fit(list, w - tray - 28);
                     var length = fit.Sum(x => x.Width) + 12;
-                    var a = Arrangement.Plan(w, 1080, 8, length, tray);
+                    var a = Arrangement.Plan(w, length, tray);
                     if (a.MainX < 8 || a.MainX + length + 12 > a.TrayX || a.TrayX + tray > w - 8) throw new InvalidOperationException("Layout conflict");
                     if (fit.Count < list.Count && !fit.Any(t => t.Id == "$more")) throw new InvalidOperationException("Missing overflow");
                     lines.Add($"slot {slot} width {w}, available items {count}, x={a.MainX}, width={length}, tray={a.TrayX}, overflow={fit.Any(t => t.Id == "$more")}");
                 }
             }
         }
+        foreach (var strip in new[] { Main, Tray })
+        {
+            strip.FitHeight(BottomBand.Compact);
+            Write(strip, strip.IsTray ? "compact-tray" : "compact-dock");
+            foreach (var tile in strip.Tiles)
+                if (tile.ActualHeight != BottomBand.Compact) throw new InvalidOperationException("Wrong click area");
+            CheckCorners(strip, dir, strip.IsTray ? "compact-tray" : "compact-dock", lines);
+        }
         lines.Add($"groups {groups.Count}, pins {pins.Count}, icons {icons.Values.Count(i => i != null)}, tray roles {string.Join(",", shell.Status.Keys)}");
         File.WriteAllLines(Path.Combine(dir, "checks.txt"), lines);
+    }
+
+    void CheckWorkArea(List<string> lines)
+    {
+        // The inactive main window may still fill the work area under a dialog.
+        var dockBox = new Drawing.Rectangle(904, 1968, 1312, 96);
+        var statusBox = new Drawing.Rectangle(2398, 1968, 706, 96);
+        int regressionCases = 0;
+        void Expect(int want, params Drawing.Rectangle[] windows)
+        {
+            int top = dockBox.Top;
+            foreach (var window in windows) top = BottomBand.Limit(window, dockBox, statusBox, 1984, top);
+            var band = BottomBand.Fit(2080, top, 2, 8);
+            if (band.Top != want) throw new InvalidOperationException($"Expected top {want}, got {band.Top}");
+            regressionCases++;
+        }
+        Expect(1968);
+        Expect(1968, new(3120, 0, 1920, 1080), new(0, 0, 3120, 1968));
+        Expect(1968, new Drawing.Rectangle(0, 0, 500, 1984));
+        Expect(1992, new Drawing.Rectangle(0, 0, 3120, 1984));
+        Expect(1992, new(1350, 800, 400, 400), new(0, 0, 3120, 1984));
+        Expect(1992, new(3120, 0, 1920, 1080), new(0, 0, 3120, 1984));
+        Expect(1992, new Drawing.Rectangle(0, 0, 1560, 1984));
+        Expect(1992, new Drawing.Rectangle(2600, 0, 520, 1984));
+        Expect(1992, new Drawing.Rectangle(-16, -16, 3152, 2016));
+        foreach (var scale in new[] { 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0 })
+            foreach (var gap in new[] { 4, 8, 12, 16 })
+                for (int space = 0; space <= 200; space++)
+                {
+                    var band = BottomBand.Fit(2081, 2081 - space, scale, gap);
+                    int size = (int)Math.Round(band.Height * scale);
+                    if (band.Top < 2081 - space || band.Top + size > 2081 ||
+                        band.Hidden != (space < Math.Round(40 * scale))) throw new InvalidOperationException("Overlapping work area");
+                    regressionCases++;
+                }
+        lines.Add($"OK: {regressionCases} bottom edge checks including inactive and snapped windows.");
+        var work = Forms.Screen.PrimaryScreen?.WorkingArea ?? screen;
+        var plan = Arrangement.Plan(Math.Floor(screen.Width / dpi), Main.Length, Tray.Length);
+        int Px(int dip) => (int)Math.Round(dip * dpi);
+        var actual = BottomBand.Measure(screen, work, dpi, prefs.Gap, screen.Left + Px(plan.MainX),
+            Px(Main.Length), screen.Left + Px(plan.TrayX), Px(Tray.Length), clients, GetForegroundWindow());
+        lines.Add($"Live geometry: working bottom={work.Bottom}, top={actual.Top}, height={Px(actual.Height)}, physical gap={screen.Bottom - actual.Top - Px(actual.Height)}");
     }
 
     // A rounded WPF background is not enough: hover and drag visuals may extend past it.
@@ -110,48 +157,48 @@ internal sealed partial class Controller
     {
         int original = view.Length;
         foreach (var width in new[] { original, original + 43 })
-        foreach (bool glass in new[] { true, false })
-        foreach (double scale in new[] { 1.0, 1.25, 1.5, 1.75, 2.0, 2.5 })
-        {
-            view.Width = width;
-            view.Surface(glass);
-            var size = new Size(width, 48);
-            view.Measure(size); view.Arrange(new Rect(size)); view.UpdateLayout();
-            var px = (int)Math.Ceiling(width * scale);
-            var py = (int)(48 * scale);
-            var target = new RenderTargetBitmap(px, py, scale * 96, scale * 96, PixelFormats.Pbgra32);
-            target.Render(view);
-            var pixels = new byte[px * py * 4];
-            target.CopyPixels(pixels, px * 4, 0);
-            int Alpha(int x, int y) => pixels[(y * px + x) * 4 + 3];
-            double r = Strip.Radius * scale;
-            int checkedPixels = 0;
-            for (int y = 0; y < py; y++)
-            for (int x = 0; x < px; x++)
-            {
-                var dx = r - Math.Min(x + .5, width * scale - x - .5);
-                var dy = r - Math.Min(y + .5, py - y - .5);
-                if (dx < 0 || dy < 0 || dx * dx + dy * dy <= (r + 1.5) * (r + 1.5)) continue;
-                if (Alpha(x, y) != 0) throw new InvalidOperationException($"Corner leak: {name} at {scale}x ({x},{y})");
-                checkedPixels++;
-            }
-            if (checkedPixels == 0 || Alpha(px / 2, 5) < 150) throw new InvalidOperationException("Missing surface");
-            lines.Add($"OK: {name} width={width} glass={glass} scale={scale} outside={checkedPixels}");
-            if (width == original && scale == 2 && glass)
-            {
-                var visual = new DrawingVisual();
-                using (var dc = visual.RenderOpen())
+            foreach (bool glass in new[] { true, false })
+                foreach (double scale in new[] { 1.0, 1.25, 1.5, 1.75, 2.0, 2.5 })
                 {
-                    dc.DrawRectangle(Art.Gradient("#78F6C7", "#FFD373", 0), null, new Rect(0, 0, px + 48, py + 48));
-                    dc.DrawImage(target, new Rect(24, 24, px, py));
+                    view.Width = width;
+                    view.Surface(glass);
+                    var size = new Size(width, view.Height);
+                    view.Measure(size); view.Arrange(new Rect(size)); view.UpdateLayout();
+                    var px = (int)Math.Ceiling(width * scale);
+                    var py = (int)(view.Height * scale);
+                    var target = new RenderTargetBitmap(px, py, scale * 96, scale * 96, PixelFormats.Pbgra32);
+                    target.Render(view);
+                    var pixels = new byte[px * py * 4];
+                    target.CopyPixels(pixels, px * 4, 0);
+                    int Alpha(int x, int y) => pixels[(y * px + x) * 4 + 3];
+                    double r = Strip.Radius * scale;
+                    int checkedPixels = 0;
+                    for (int y = 0; y < py; y++)
+                        for (int x = 0; x < px; x++)
+                        {
+                            var dx = r - Math.Min(x + .5, width * scale - x - .5);
+                            var dy = r - Math.Min(y + .5, py - y - .5);
+                            if (dx < 0 || dy < 0 || dx * dx + dy * dy <= (r + 1.5) * (r + 1.5)) continue;
+                            if (Alpha(x, y) != 0) throw new InvalidOperationException($"Corner leak: {name} at {scale}x ({x},{y})");
+                            checkedPixels++;
+                        }
+                    if (checkedPixels == 0 || Alpha(px / 2, 5) < 150) throw new InvalidOperationException("Missing surface");
+                    lines.Add($"OK: {name} width={width} glass={glass} scale={scale} outside={checkedPixels}");
+                    if (width == original && scale == 2 && glass)
+                    {
+                        var visual = new DrawingVisual();
+                        using (var dc = visual.RenderOpen())
+                        {
+                            dc.DrawRectangle(Art.Gradient("#78F6C7", "#FFD373", 0), null, new Rect(0, 0, px + 48, py + 48));
+                            dc.DrawImage(target, new Rect(24, 24, px, py));
+                        }
+                        var result = new RenderTargetBitmap(px + 48, py + 48, 96, 96, PixelFormats.Pbgra32);
+                        result.Render(visual);
+                        using var output = File.Create(Path.Combine(dir, name + "-contrast.png"));
+                        var png = new PngBitmapEncoder();
+                        png.Frames.Add(BitmapFrame.Create(result)); png.Save(output);
+                    }
                 }
-                var result = new RenderTargetBitmap(px + 48, py + 48, 96, 96, PixelFormats.Pbgra32);
-                result.Render(visual);
-                using var output = File.Create(Path.Combine(dir, name + "-contrast.png"));
-                var png = new PngBitmapEncoder();
-                png.Frames.Add(BitmapFrame.Create(result)); png.Save(output);
-            }
-        }
         view.Width = original;
     }
 }
