@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- This is a WPF entry point. The manifest applies per-monitor v2 before any HWND exists. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+    <ApplicationIcon Condition="Exists('TideBar.ico')">TideBar.ico</ApplicationIcon>
+    <Product>TideBar</Product>
+    <Version>1.0.1</Version>
+    <DebugType>embedded</DebugType>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+</Project>

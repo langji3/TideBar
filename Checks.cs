@@ -1,0 +1,157 @@
+namespace TideBar;
+
+internal sealed partial class Controller
+{
+    internal async Task Benchmark(string output)
+    {
+        if (!preview) return;
+        await Task.Delay(400);
+        var frames = new List<double>();
+        var clock = Stopwatch.StartNew();
+        double last = -1;
+        TimeSpan sample = TimeSpan.MinValue;
+        var proc = Process.GetCurrentProcess();
+        var cpu = proc.TotalProcessorTime;
+        void Capture(object? sender, EventArgs args)
+        {
+            if (args is not RenderingEventArgs render || render.RenderingTime == sample) return;
+            sample = render.RenderingTime;
+            var now = clock.Elapsed.TotalMilliseconds;
+            if (last >= 0) frames.Add(now - last);
+            last = now;
+        }
+        var tiles = Main.Tiles.ToArray();
+        CompositionTarget.Rendering += Capture;
+        try
+        {
+            for (int i = 0; i < 24; i++)
+            {
+                var target = tiles[i % tiles.Length];
+                Main.Select(target.Model.Id);
+                await Task.Delay(104);
+            }
+        }
+        finally { CompositionTarget.Rendering -= Capture; }
+        var elapsed = clock.Elapsed.TotalSeconds;
+        proc.Refresh();
+        if (frames.Count < 2) throw new InvalidOperationException("No presentation ticks");
+        frames.Sort();
+        File.WriteAllText(output, $"ticks={frames.Count} mean={frames.Average():0.0}ms median={frames[frames.Count / 2]:0.0}ms p95={frames[(int)(frames.Count * .95)]:0.0}ms frames>32ms={frames.Count(f => f > 32)} cpu={(proc.TotalProcessorTime - cpu).TotalSeconds / elapsed:0.00}core private={proc.PrivateMemorySize64 / 1048576}MiB");
+    }
+    internal void RenderCheck(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        Art.Motion = false;
+        Layout(false);
+        var active = groups.FirstOrDefault(g => g.Windows.Length > 0);
+        Main.Select(active?.Key, false);
+        if (active != null) Main.Get(active.Key)?.Mark(true, true, false, false);
+        var last = groups.LastOrDefault();
+        if (last != null && Main.Get(last.Key) is Tile t) { Main.Hover(t); t.Mark(true, false, true, false); }
+        if (Tray.Get("$tray") is Tile arrow) Tray.Hover(arrow);
+        Main.Surface(prefs.Blur); Tray.Surface(prefs.Blur);
+        Write(Main, "dock"); Write(Tray, "tray");
+        void Write(Strip view, string name)
+        {
+            var size = new Size(view.Width, view.Height);
+            view.Measure(size); view.Arrange(new Rect(size)); view.UpdateLayout();
+            var b = new RenderTargetBitmap(view.Length * 2, 96, 192, 192, PixelFormats.Pbgra32);
+            b.Render(view);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(b));
+            using var file = File.Create(Path.Combine(dir, name + ".png"));
+            png.Save(file);
+        }
+        var lines = new List<string>();
+        CheckCorners(Main, dir, "dock", lines);
+        CheckCorners(Tray, dir, "tray", lines);
+        if (Arrangement.Clearance(8, 48, true) != 0 || Arrangement.Clearance(8, 58, true) != 8 ||
+            Arrangement.Clearance(8, 48, false) != 8 || Arrangement.Clearance(16, 54, true) != 6)
+            throw new InvalidOperationException("Maximized work area");
+        lines.Add("OK: desktop gap and maximized work area.");
+        string config = Path.Combine(dir, "test-" + Guid.NewGuid().ToString("N") + ".json");
+        var test = new Preferences { Added = [new Pin("sample", "a", "测试", "shell:AppsFolder\\sample")], Order = ["sample", "b"], Slot = 46, Weather = false };
+        test.Save(config); test.Gap = 16; test.Save(config);
+        var restored = Preferences.Load(config);
+        if (restored.Weather || restored.Slot != 46 || restored.Gap != 16 || restored.Added.Single().Name != "测试")
+            throw new InvalidOperationException("Settings round trip");
+        File.Delete(config);
+        var combined = Desktop.Build([new(1, "b.exe", "", "first", "cls"), new(2, "b.exe", "", "second", "cls")],
+            [new Pin("b", "b.exe", "B", "b.exe")], [], restored);
+        if (combined.Count != 2 || combined[1].Windows.Length != 2 || combined[0].Key != "sample") throw new InvalidOperationException("Grouping");
+        lines.Add("OK: settings save, update, restore, pinned items, multiple windows, ordering.");
+        foreach (int slot in new[] { 36, 40, 46 })
+        {
+            appWidth = slot;
+            foreach (int w in new[] { 640, 800, 960, 1024, 1152, 1280, 1366, 1440, 1536, 1560, 1600, 1920, 2560 })
+            {
+                bool small = w < 1290, tiny = w < 1000;
+                int tray = StatusCells(small, tiny).Sum(t => t.Width) + 14;
+                var cells = AppCells(small, tiny);
+                foreach (int count in new[] { cells.Count, 55 })
+                {
+                    var list = cells.ToList();
+                    while (list.Count < count) list.Add(new("test" + list.Count, slot, "", () => new Grid(), () => { }));
+                    var fit = Fit(list, w - tray - 28);
+                    var length = fit.Sum(x => x.Width) + 12;
+                    var a = Arrangement.Plan(w, 1080, 8, length, tray);
+                    if (a.MainX < 8 || a.MainX + length + 12 > a.TrayX || a.TrayX + tray > w - 8) throw new InvalidOperationException("Layout conflict");
+                    if (fit.Count < list.Count && !fit.Any(t => t.Id == "$more")) throw new InvalidOperationException("Missing overflow");
+                    lines.Add($"slot {slot} width {w}, available items {count}, x={a.MainX}, width={length}, tray={a.TrayX}, overflow={fit.Any(t => t.Id == "$more")}");
+                }
+            }
+        }
+        lines.Add($"groups {groups.Count}, pins {pins.Count}, icons {icons.Values.Count(i => i != null)}, tray roles {string.Join(",", shell.Status.Keys)}");
+        File.WriteAllLines(Path.Combine(dir, "checks.txt"), lines);
+    }
+
+    // A rounded WPF background is not enough: hover and drag visuals may extend past it.
+    static void CheckCorners(Strip view, string dir, string name, List<string> lines)
+    {
+        int original = view.Length;
+        foreach (var width in new[] { original, original + 43 })
+        foreach (bool glass in new[] { true, false })
+        foreach (double scale in new[] { 1.0, 1.25, 1.5, 1.75, 2.0, 2.5 })
+        {
+            view.Width = width;
+            view.Surface(glass);
+            var size = new Size(width, 48);
+            view.Measure(size); view.Arrange(new Rect(size)); view.UpdateLayout();
+            var px = (int)Math.Ceiling(width * scale);
+            var py = (int)(48 * scale);
+            var target = new RenderTargetBitmap(px, py, scale * 96, scale * 96, PixelFormats.Pbgra32);
+            target.Render(view);
+            var pixels = new byte[px * py * 4];
+            target.CopyPixels(pixels, px * 4, 0);
+            int Alpha(int x, int y) => pixels[(y * px + x) * 4 + 3];
+            double r = Strip.Radius * scale;
+            int checkedPixels = 0;
+            for (int y = 0; y < py; y++)
+            for (int x = 0; x < px; x++)
+            {
+                var dx = r - Math.Min(x + .5, width * scale - x - .5);
+                var dy = r - Math.Min(y + .5, py - y - .5);
+                if (dx < 0 || dy < 0 || dx * dx + dy * dy <= (r + 1.5) * (r + 1.5)) continue;
+                if (Alpha(x, y) != 0) throw new InvalidOperationException($"Corner leak: {name} at {scale}x ({x},{y})");
+                checkedPixels++;
+            }
+            if (checkedPixels == 0 || Alpha(px / 2, 5) < 150) throw new InvalidOperationException("Missing surface");
+            lines.Add($"OK: {name} width={width} glass={glass} scale={scale} outside={checkedPixels}");
+            if (width == original && scale == 2 && glass)
+            {
+                var visual = new DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                {
+                    dc.DrawRectangle(Art.Gradient("#78F6C7", "#FFD373", 0), null, new Rect(0, 0, px + 48, py + 48));
+                    dc.DrawImage(target, new Rect(24, 24, px, py));
+                }
+                var result = new RenderTargetBitmap(px + 48, py + 48, 96, 96, PixelFormats.Pbgra32);
+                result.Render(visual);
+                using var output = File.Create(Path.Combine(dir, name + "-contrast.png"));
+                var png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(result)); png.Save(output);
+            }
+        }
+        view.Width = original;
+    }
+}

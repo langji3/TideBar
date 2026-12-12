@@ -1,0 +1,12 @@
+bin/
+obj/
+.vs/
+*.user
+artifacts/
+*.log
+settings.json
+*-contrast.png
+dock.png
+tray.png
+checks.txt
+*.summary
