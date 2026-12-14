@@ -32,6 +32,7 @@ internal sealed class InputIndicator : IDisposable
         AutomationPropertyChangedEventHandler changed = (_, _) => Refresh();
         bool subscribed = false;
         string? last = null;
+        int retry = 500;
 
         void Detach()
         {
@@ -46,17 +47,30 @@ internal sealed class InputIndicator : IDisposable
         try
         {
             // All subscription changes are made on this one MTA thread.
-            // A passive wait costs no periodic wakeups on event-capable systems.
+            // A successful subscription doesn't guarantee every event arrives.
+            // Only audit the one cached name, never the entire shell on this timer.
             while (!stopped)
             {
-                wake.WaitOne(source != null && !subscribed ? 350 : Timeout.Infinite);
+                wake.WaitOne(source == null ? retry : subscribed ? 500 : 250);
                 if (stopped) break;
                 var next = ShellInfo.Indicator();
+                if (next == null)
+                {
+                    try { next = ShellInfo.FindIndicator(); }
+                    catch (Exception) { /* Explorer may still be rebuilding the tray. */ }
+                    if (next == null)
+                    {
+                        Detach();
+                        retry = Math.Min(retry * 2, 5000);
+                        continue;
+                    }
+                }
+                retry = 500;
                 if (!ReferenceEquals(source, next))
                 {
                     Detach();
                     source = next;
-                    if (source == null) continue;
+                    last = null;
                     try
                     {
                         Automation.AddAutomationPropertyChangedEventHandler(source, TreeScope.Element, changed, AutomationElement.NameProperty);
@@ -64,11 +78,17 @@ internal sealed class InputIndicator : IDisposable
                     }
                     catch (Exception) { /* Use just this element's name as a fallback. */ }
                 }
-                if (source == null) continue;
                 string name;
-                try { name = source.Current.Name; }
-                catch (Exception) { Detach(); continue; }
-                if (string.IsNullOrWhiteSpace(name) || name == last) continue;
+                try { name = next.Current.Name; }
+                catch (Exception) { name = ""; }
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    ShellInfo.ForgetIndicator(next);
+                    Detach();
+                    last = null;
+                    continue;
+                }
+                if (name == last) continue;
                 last = name;
                 if (stopped || dispatcher.HasShutdownStarted) break;
                 dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>

@@ -15,7 +15,7 @@ internal sealed partial class Controller
     }
     void UpdateInputMode(string name)
     {
-        if (disposed || inputName == name) return;
+        if (disposed || string.IsNullOrWhiteSpace(name) || inputName == name) return;
         inputName = name;
         if (Tray.Get("$ime") is not Tile tile) return;
         tile.UpdateTooltip(name);

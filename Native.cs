@@ -27,6 +27,7 @@ internal static class Native
     [DllImport("kernel32")] internal static extern bool GetSystemPowerStatus(out Power status);
     [DllImport("user32")] internal static extern bool EnumWindows(WindowVisitor callback, nint l);
     [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern nint FindWindow(string cls, string? title);
+    [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern nint FindWindowEx(nint parent, nint after, string cls, string? title);
     [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int GetClassName(nint h, StringBuilder sb, int capacity);
     [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int GetWindowText(nint h, StringBuilder sb, int capacity);
     [DllImport("user32")] internal static extern int GetWindowThreadProcessId(nint h, out int pid);

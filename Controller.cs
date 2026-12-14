@@ -133,7 +133,12 @@ internal sealed partial class Controller : IDisposable
             dock.Dispatcher.InvokeAsync(() =>
             {
                 if (disposed) return;
-                if (msg == taskbarCreated) ShellInfo.Invalidate();
+                if (msg == taskbarCreated)
+                {
+                    ShellInfo.Invalidate();
+                    nextDiscovery = nextStatus = 0;
+                    inputIndicator?.Refresh();
+                }
                 MeasureScreen(); Layout(true);
             });
         }
@@ -266,8 +271,13 @@ internal sealed partial class Controller : IDisposable
             var now = Uptime.ElapsedMilliseconds;
             bool discover = now >= nextDiscovery;
             if (discover) nextDiscovery = now + (previous.PinIds.Length == 0 ? 15000 : 60000);
+            var before = inputName;
             var sample = await Task.Run(() => discover ? ShellInfo.Read() : ShellInfo.Refresh(previous));
             if (disposed) return;
+            // Don't let an older tray snapshot undo an input event received
+            // while the rest of the shell was being read.
+            if (before == inputName && sample.Status.TryGetValue("ime", out var name))
+                UpdateInputMode(name);
             inputIndicator?.Refresh();
             if (sample.PinIds.Length > 0)
             {
@@ -356,6 +366,7 @@ internal sealed partial class Controller : IDisposable
         {
             revealUntil = 0;
             if (!lease.Start()) { Exit(); return; }
+            inputIndicator?.Refresh();
             Layout(true);
         }
     }

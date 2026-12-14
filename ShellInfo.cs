@@ -32,6 +32,33 @@ internal static class ShellInfo
     {
         lock (sync) return tray.TryGetValue("ime", out var element) ? element : null;
     }
+    // Shell_TrayWnd can expose zero descendants after we hide it. Its XAML
+    // bridge still contains the tray, which is a sibling of TaskbarFrame.
+    static AutomationElement? Bridge(nint bar)
+    {
+        var host = FindWindowEx(bar, 0, "Windows.UI.Composition.DesktopWindowContentBridge", null);
+        return host != 0 && Pid(host) == Pid(bar) ? AutomationElement.FromHandle(host) : null;
+    }
+    internal static AutomationElement? FindIndicator()
+    {
+        var bar = ShellBar;
+        if (bar == 0) return null;
+        var root = Bridge(bar) ?? AutomationElement.FromHandle(bar);
+        var buttons = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "SystemTrayIcon"));
+        foreach (AutomationElement button in buttons)
+        {
+            var info = button.Current;
+            if (!info.ClassName.StartsWith("SystemTray.") || Role("SystemTrayIcon", info.ClassName, info.Name) != "ime") continue;
+            lock (sync) tray["ime"] = button;
+            return button;
+        }
+        return null;
+    }
+    internal static void ForgetIndicator(AutomationElement element)
+    {
+        lock (sync)
+            if (tray.TryGetValue("ime", out var current) && ReferenceEquals(element, current)) tray.Remove("ime");
+    }
     internal static bool Invoke(string role)
     {
         AutomationElement? element;
@@ -52,7 +79,7 @@ internal static class ShellInfo
     // A status change need not re-enumerate all app buttons or read their names.
     internal static Probe Refresh(Probe previous)
     {
-        if (frame == null) return previous;
+        if (frame == null) return Read();
         var sample = new Probe(previous.Temperature, previous.Weather, previous.PinIds, []);
         try
         {
@@ -82,7 +109,8 @@ internal static class ShellInfo
         {
             var bar = ShellBar;
             if (bar == 0) return new("", "", [], []);
-            var root = IsWindowVisible(bar) ? AutomationElement.FromHandle(bar) : frame ?? AutomationElement.FromHandle(bar);
+            var root = IsWindowVisible(bar) ? AutomationElement.FromHandle(bar) :
+                Bridge(bar) ?? frame ?? AutomationElement.FromHandle(bar);
             var cache = new CacheRequest();
             cache.Add(AutomationElement.ClassNameProperty); cache.Add(AutomationElement.AutomationIdProperty);
             cache.Add(AutomationElement.NameProperty);
@@ -124,7 +152,11 @@ internal static class ShellInfo
         foreach (var (role, element) in entries)
         {
             try { result.Status[role] = element.Current.Name; }
-            catch { lock (sync) tray.Remove(role); }
+            catch
+            {
+                lock (sync)
+                    if (tray.TryGetValue(role, out var current) && ReferenceEquals(current, element)) tray.Remove(role);
+            }
         }
     }
 }
