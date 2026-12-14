@@ -65,17 +65,42 @@ internal sealed partial class Controller
         if (g.Windows.Length > 1) { AppMenu(key, true); return; }
         var w = g.Windows[0];
         if (!Valid(w)) { refreshScan = true; return; }
-        if (GetForegroundWindow() == w.Hwnd && !IsIconic(w.Hwnd)) ShowWindowAsync(w.Hwnd, 6);
-        else Activate(w.Hwnd);
+        if (GetForegroundWindow() == w.Hwnd && !IsIconic(w.Hwnd))
+        {
+            ++activationId;
+            if (!Minimize(w.Hwnd)) refreshScan = true;
+        }
+        else BringForward(w);
         alerts.Remove(w.Hwnd);
     }
-    static bool Valid(Client w) => IsWindow(w.Hwnd) && Class(w.Hwnd) == w.ClassName;
+    int activationId;
+    static bool Valid(Client w) => IsWindow(w.Hwnd) && IsWindowVisible(w.Hwnd) && Class(w.Hwnd) == w.ClassName;
+
+    async void BringForward(Client w)
+    {
+        if (!Valid(w)) { refreshScan = true; return; }
+        int request = ++activationId;
+        var hwnd = w.Hwnd;
+        var owner = Pid(hwnd);
+        var before = GetForegroundWindow();
+        bool minimized = IsIconic(hwnd);
+        if (Activate(hwnd) && !minimized) return;
+
+        // One bounded follow-up for apps that restore asynchronously. Never
+        // refocus an old target after a second click or a manual app switch.
+        await Task.Delay(160);
+        if (disposed || request != activationId || !Valid(w) || Pid(hwnd) != owner) return;
+        var now = GetForegroundWindow();
+        if (now != hwnd && now != before && now != 0) return;
+        if (IsIconic(hwnd) && minimized && !RequestRestore(hwnd)) { refreshScan = true; return; }
+        if (now != hwnd && !SetForegroundWindow(hwnd)) refreshScan = true;
+    }
     void Cycle(string key, int delta)
     {
         if (Latest(key) is not Group g || g.Windows.Length == 0) return;
         int current = Array.FindIndex(g.Windows, w => w.Hwnd == GetForegroundWindow());
         int index = current < 0 ? 0 : (current + (delta < 0 ? 1 : -1) + g.Windows.Length) % g.Windows.Length;
-        if (Valid(g.Windows[index])) Activate(g.Windows[index].Hwnd);
+        BringForward(g.Windows[index]);
     }
     void AppMenu(string key, bool compact = false)
     {
@@ -88,7 +113,7 @@ internal sealed partial class Controller
         foreach (var window in g.Windows)
         {
             string title = Valid(window) ? Caption(window.Hwnd) : "";
-            entries.Add(new(title.Length == 0 ? window.Title : title, () => { if (Valid(window)) Activate(window.Hwnd); },
+            entries.Add(new(title.Length == 0 ? window.Title : title, () => BringForward(window),
                 IsIconic(window.Hwnd) ? "\uE921" : "\uE8A7", Checked: GetForegroundWindow() == window.Hwnd));
         }
         bool browser = BrowserLaunch.For(g) != null;

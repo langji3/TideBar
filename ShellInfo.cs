@@ -28,6 +28,10 @@ internal static class ShellInfo
         if (name.Contains("时钟") || name.Contains("clock", StringComparison.OrdinalIgnoreCase)) return "clock";
         return "";
     }
+    internal static AutomationElement? Indicator()
+    {
+        lock (sync) return tray.TryGetValue("ime", out var element) ? element : null;
+    }
     internal static bool Invoke(string role)
     {
         AutomationElement? element;

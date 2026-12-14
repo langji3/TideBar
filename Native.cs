@@ -107,11 +107,23 @@ internal static class Native
     internal static bool IsExplorerBar(nint bar) => bar != 0 && bar == ShellBar &&
         string.Equals(Path.GetFileName(Identity(Pid(bar)).Path), "explorer.exe", StringComparison.OrdinalIgnoreCase);
 
-    internal static void Activate(nint window)
+    const int WmSysCommand = 0x0112;
+    const int ScRestore = 0xF120, ScMinimize = 0xF020;
+
+    // ShowWindowAsync can be denied even though the window accepts its
+    // ordinary system-menu command. Foreground status alone doesn't tell us
+    // whether a minimized window was actually restored.
+    internal static bool Minimize(nint window) => IsWindow(window) &&
+        (ShowWindowAsync(window, 6) || PostMessage(window, WmSysCommand, ScMinimize, 0));
+
+    internal static bool RequestRestore(nint window) =>
+        IsWindow(window) && PostMessage(window, WmSysCommand, ScRestore, 0);
+
+    internal static bool Activate(nint window)
     {
-        if (!IsWindow(window)) return;
-        if (IsIconic(window)) ShowWindowAsync(window, 9);
-        SetForegroundWindow(window);
+        if (!IsWindow(window)) return false;
+        if (IsIconic(window) && !ShowWindowAsync(window, 9) && !RequestRestore(window)) return false;
+        return SetForegroundWindow(window);
     }
     internal static Drawing.Rectangle VisibleFrame(nint h, Bounds fallback)
     {

@@ -5,13 +5,30 @@ namespace TideBar;
 internal sealed partial class Controller
 {
     string StatusName(string id, string fallback) => shell.Status.GetValueOrDefault(id, fallback);
+    string? inputName;
+    static string InputLabel(string name, nint window)
+    {
+        if (name.Contains("中文模式") || name.Contains("Chinese mode", StringComparison.OrdinalIgnoreCase)) return "中";
+        if (name.Contains("英文模式") || name.Contains("英语模式") || name.Contains("English mode", StringComparison.OrdinalIgnoreCase)) return "英";
+        if (name.Contains("英语") || name.Contains("ENG")) return "EN";
+        return ((long)GetKeyboardLayout(GetWindowThreadProcessId(window, out _)) & 1023) == 4 ? "中" : "EN";
+    }
+    void UpdateInputMode(string name)
+    {
+        if (disposed || inputName == name) return;
+        inputName = name;
+        if (Tray.Get("$ime") is not Tile tile) return;
+        tile.UpdateTooltip(name);
+        tile.SetVisual(Text(InputLabel(name, foreground), 15));
+    }
     static string DayTime() => DateTime.Now.ToString("HH:mm");
     static string Today() => DateTime.Now.ToString("yyyy/M/d");
     static Power CurrentPower() { GetSystemPowerStatus(out var p); return p; }
     string Signature()
     {
         var p = CurrentPower();
-        return $"{Today()} {DayTime()} {p.Percent} {p.AC} {shell.Temperature} {shell.Weather} " + string.Join("/", shell.Status.Values);
+        return $"{Today()} {DayTime()} {p.Percent} {p.AC} {shell.Temperature} {shell.Weather} " +
+            string.Join("/", shell.Status.Where(pair => pair.Key != "ime").Select(pair => pair.Value));
     }
     async void NativeAction(string role, Action fallback)
     {
@@ -32,7 +49,7 @@ internal sealed partial class Controller
         else if (role == "ime")
         {
             await Task.Delay(150);
-            if (!disposed && !infoBusy) RefreshStatus();
+            if (!disposed) inputIndicator?.Refresh();
         }
     }
     static bool OverflowVisible()
@@ -58,14 +75,13 @@ internal sealed partial class Controller
         var sound = StatusName("volume", "音量");
         var bell = StatusName("bell", "通知");
         var net = StatusName("network", "网络");
-        var language = StatusName("ime", "输入法");
+        var language = inputName ?? StatusName("ime", "输入法");
         bool quiet = bell.Contains("勿扰") || bell.Contains("请勿打扰") || bell.Contains("do not disturb", StringComparison.OrdinalIgnoreCase);
         bool mute = sound.Contains("静音") || sound.Contains("mute", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(sound, @"\b0%");
         var match = Regex.Match(sound, @"(\d+)%");
         var vol = match.Success ? int.Parse(match.Groups[1].Value) : 80;
         var audio = mute ? "\uE74F" : vol < 33 ? "\uE993" : vol < 67 ? "\uE994" : "\uE995";
-        var input = language.Contains("中文模式") ? "中" : language.Contains("英文模式") ? "英" : language.Contains("英语") || language.Contains("ENG") ? "EN" :
-            ((long)GetKeyboardLayout(GetWindowThreadProcessId(foreground, out _)) & 1023) == 4 ? "中" : "EN";
+        var input = InputLabel(language, foreground);
         items.Add(new("$tray", n, "隐藏的图标 · 右键设置", () => Glyph("\uE70E", 13), () => NativeAction("overflow", Reveal)));
         if (!small && shell.Status.ContainsKey("update"))
             items.Add(new("$update", n, StatusName("update", "Windows 更新"), UpdateIcon, () => Native.Open("ms-settings:windowsupdate")));

@@ -21,6 +21,7 @@ internal sealed partial class Controller : IDisposable
     readonly int taskbarCreated = RegisterWindowMessage("TaskbarCreated");
     HwndSource? source;
     ShellInfo.Probe shell = ShellInfo.Probe.Empty;
+    InputIndicator? inputIndicator;
     List<Group> groups = [];
     List<Client> clients = [];
     nint foreground;
@@ -88,6 +89,7 @@ internal sealed partial class Controller : IDisposable
         HotExit = RegisterHotKey(dock.Handle, 1, 0x4003, 0x79);
         HotShow = RegisterHotKey(dock.Handle, 2, 0x4003, 0x78);
         shellEvents = RegisterShellHookWindow(dock.Handle);
+        inputIndicator = new InputIndicator(dock.Dispatcher, UpdateInputMode);
         if (!preview && !lease.Start())
         {
             preview = true;
@@ -266,6 +268,7 @@ internal sealed partial class Controller : IDisposable
             if (discover) nextDiscovery = now + (previous.PinIds.Length == 0 ? 15000 : 60000);
             var sample = await Task.Run(() => discover ? ShellInfo.Read() : ShellInfo.Refresh(previous));
             if (disposed) return;
+            inputIndicator?.Refresh();
             if (sample.PinIds.Length > 0)
             {
                 if (sample.PinIds != previous.PinIds)
@@ -361,6 +364,7 @@ internal sealed partial class Controller : IDisposable
     {
         if (disposed) return;
         disposed = true; ticker.Stop();
+        inputIndicator?.Dispose();
         lease.Dispose();
         Menus.Close();
         if (HotExit) UnregisterHotKey(dock.Handle, 1);

@@ -64,6 +64,7 @@ internal sealed partial class Controller
         }
         var lines = new List<string>();
         CheckMenuActions(lines);
+        CheckInputIndicator(lines);
         CheckCorners(Main, dir, "dock", lines);
         CheckCorners(Tray, dir, "tray", lines);
         CheckWorkArea(lines);
@@ -110,6 +111,21 @@ internal sealed partial class Controller
         File.WriteAllLines(Path.Combine(dir, "checks.txt"), lines);
     }
 
+    static void CheckInputIndicator(List<string> lines)
+    {
+        foreach (var (name, expected) in new[]
+        {
+            ("任务栏输入指示 中文模式", "中"),
+            ("任务栏输入指示 英语模式\n单击右键以查看更多选项", "英"),
+            ("任务栏输入指示 英文模式", "英"),
+            ("任务栏输入指示 英语(美国)", "EN"),
+            ("Input indicator Chinese mode", "中"),
+            ("Input indicator English mode", "英")
+        })
+            if (InputLabel(name, 0) != expected)
+                throw new InvalidOperationException("Incorrect input mode label");
+        lines.Add("OK: Chinese and English IME indicators and English keyboard layout.");
+    }
     void CheckMenuActions(List<string> lines)
     {
         string[] browsers = ["chrome", "msedge", "firefox", "brave", "vivaldi", "chromium"];
