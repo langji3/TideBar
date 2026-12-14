@@ -6,10 +6,33 @@ namespace TideBar;
 
 internal sealed partial class Controller
 {
+    UpdateSession? updates;
     void Options(UIElement target)
     {
-        var panel = new SettingsPanel(prefs, Reload, preview, HotShow, HotExit, Reveal, Exit, Remove);
+        if (!preview && Installation.User.IsInstalled)
+            updates ??= new UpdateSession(Installation.User, ApplyUpdate);
+        var panel = new SettingsPanel(prefs, Reload, preview, HotShow, HotExit, Reveal, Exit, Remove, updates);
         Menus.Settings(target, panel);
+    }
+
+    void ApplyUpdate(Guid id, Updates.Offer offer)
+    {
+        if (disposed || !lease.Active) throw new InvalidOperationException("请先返回 TideBar，再重试");
+        var stage = Installation.User.Stage(id);
+        using var locked = File.OpenRead(stage);
+        Updates.Verify(stage, offer);
+        lease.Pause();
+        if (lease.Active) throw new InvalidOperationException("系统任务栏暂未恢复，请稍后重试");
+        try
+        {
+            using var installer = Installation.Launch(stage, $"--apply-update {id:N} {CurrentPid}");
+        }
+        catch
+        {
+            if (!lease.Start()) Exit();
+            throw;
+        }
+        Exit();
     }
 
     void Remove(bool clear)
@@ -21,7 +44,11 @@ internal sealed partial class Controller
             MessageBox.Show("系统任务栏尚未恢复，已取消卸载。请先退出 TideBar。", "TideBar");
             return;
         }
-        try { Removal.Schedule(clear); }
+        try
+        {
+            if (Installation.User.IsInstalled) Installation.User.RemoveLinks();
+            Removal.Schedule(clear);
+        }
         catch
         {
             MessageBox.Show("未能启动卸载。退出后可手动移除该程序。\n\n" + CurrentExe, "TideBar");
@@ -40,14 +67,15 @@ internal sealed class SettingsPanel : Border
     readonly StackPanel appearance = new();
     readonly StackPanel management = new();
     readonly StackPanel confirmation = new();
+    readonly StackPanel updatePage = new();
     readonly Brush muted = Paint("#B4D1DDDA");
     readonly Brush accent = Paint("#274BE7BD");
     readonly Brush danger = Paint("#FFFFAAA0");
-    readonly Button styleTab, manageTab;
+    readonly Button styleTab, manageTab, updateTab;
     readonly bool preview;
 
     internal SettingsPanel(Preferences prefs, Action reload, bool preview, bool hotShow, bool hotExit,
-        Action reveal, Action exit, Action<bool> remove)
+        Action reveal, Action exit, Action<bool> remove, UpdateSession? updates = null)
     {
         this.prefs = prefs;
         this.reload = reload;
@@ -62,21 +90,21 @@ internal sealed class SettingsPanel : Border
         close.Width = 30;
         DockPanel.SetDock(close, Dock.Right);
         header.Children.Add(close);
-        var version = typeof(SettingsPanel).Assembly.GetName().Version!;
         var title = Text("TideBar 设置", 16);
         title.FontWeight = FontWeights.SemiBold;
         var brand = new StackPanel { Orientation = Orientation.Horizontal };
         brand.Children.Add(title);
-        brand.Children.Add(Text("   " + (preview ? "预览" : "v" + version.ToString(3)), 11, muted));
+        brand.Children.Add(Text("   " + (preview ? "预览" : "v" + Installation.DisplayVersion), 11, muted));
         header.Children.Add(brand);
         root.Children.Add(header);
-        var tabs = new UniformGrid { Columns = 2 };
-        styleTab = ButtonFor("外观", Text("外观", 13), () => Page(false));
-        manageTab = ButtonFor("管理", Text("管理", 13), () => Page(true));
-        tabs.Children.Add(styleTab); tabs.Children.Add(manageTab);
+        var tabs = new UniformGrid { Columns = 3 };
+        styleTab = ButtonFor("外观", Text("外观", 13), () => Page(0));
+        manageTab = ButtonFor("管理", Text("管理", 13), () => Page(1));
+        updateTab = ButtonFor("更新", Text("更新", 13), () => Page(2));
+        tabs.Children.Add(styleTab); tabs.Children.Add(manageTab); tabs.Children.Add(updateTab);
         root.Children.Add(new Border { Background = Paint("#50101A1C"), CornerRadius = new(11), Padding = new(2), Child = tabs });
         var pages = new Grid { Margin = new(0, 10, 0, 0), Height = 222 };
-        pages.Children.Add(appearance); pages.Children.Add(management); pages.Children.Add(confirmation);
+        pages.Children.Add(appearance); pages.Children.Add(management); pages.Children.Add(confirmation); pages.Children.Add(updatePage);
         root.Children.Add(pages);
 
         appearance.Children.Add(Choice("图标大小", ["小巧", "标准", "宽松"], [36, 40, 46], prefs.Slot, v => prefs.Slot = v));
@@ -86,6 +114,14 @@ internal sealed class SettingsPanel : Border
         appearance.Children.Add(Switch("半透明背景", prefs.Blur, v => { prefs.Blur = v; reload(); }));
         appearance.Children.Add(Switch("交互动效", prefs.Animations, v => { prefs.Animations = v; reload(); }));
 
+        if (updates != null)
+        {
+            try
+            {
+                management.Children.Add(Switch("开机自启", updates.Install.StartsOnLogin, updates.Install.SetLogin));
+            }
+            catch { management.Children.Add(Note("无法访问启动目录")); }
+        }
         var order = Text(prefs.Order.Count > 0 ? "恢复系统排序" : "已跟随系统排序", 13);
         management.Children.Add(ActionRow(order, "\uE8B1", "", () =>
         {
@@ -94,24 +130,61 @@ internal sealed class SettingsPanel : Border
         if (!preview) management.Children.Add(ActionRow(Text("暂时显示系统任务栏", 13), "\uE7F4", hotShow ? "Ctrl + Alt + F9" : "13 秒", () => Run(reveal)));
         management.Children.Add(ActionRow(Text(preview ? "关闭预览" : "退出 TideBar", 13), "\uE711", hotExit ? "Ctrl + Alt + F10" : "", () => Run(exit)));
         management.Children.Add(Rule());
-        if (!preview && Removal.IsPortable())
+        if (!preview && Removal.IsReleaseExecutable())
         {
             management.Children.Add(ActionRow(Text("卸载 TideBar…", 13, danger), "\uE74D", "", Confirm));
-            management.Children.Add(Note("退出仅恢复系统任务栏，卸载还会移除当前程序。"));
+            if (updates == null) management.Children.Add(Note("退出仅恢复系统任务栏，卸载还会移除当前程序。"));
         }
         else management.Children.Add(Note(preview ? "预览模式下不提供卸载操作。" : "当前为开发模式，请退出后自行管理程序文件。"));
-        Page(false);
+        BuildUpdates(updates);
+        Page(0);
     }
 
-    void Page(bool manage)
+    void Page(int index)
     {
         confirmation.Visibility = Visibility.Collapsed;
-        management.Visibility = manage ? Visibility.Visible : Visibility.Collapsed;
-        appearance.Visibility = manage ? Visibility.Collapsed : Visibility.Visible;
-        styleTab.Background = manage ? Brushes.Transparent : accent;
-        manageTab.Background = manage ? accent : Brushes.Transparent;
-        AutomationProperties.SetItemStatus(styleTab, manage ? "" : "已选中");
-        AutomationProperties.SetItemStatus(manageTab, manage ? "已选中" : "");
+        var pages = new[] { appearance, management, updatePage };
+        var tabs = new[] { styleTab, manageTab, updateTab };
+        for (int i = 0; i < tabs.Length; i++)
+        {
+            pages[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
+            tabs[i].Background = i == index ? accent : Brushes.Transparent;
+            AutomationProperties.SetItemStatus(tabs[i], i == index ? "已选中" : "");
+        }
+    }
+
+    void BuildUpdates(UpdateSession? session)
+    {
+        var title = Text("TideBar  v" + Installation.DisplayVersion, 17);
+        title.FontWeight = FontWeights.SemiBold;
+        title.Margin = new(0, 16, 0, 5);
+        updatePage.Children.Add(title);
+        if (session == null)
+        {
+            updatePage.Children.Add(Note(preview ? "预览模式不会检查更新。" : "请双击发行版 EXE 完成安装，再使用应用内更新。"));
+            return;
+        }
+        var detail = Note("");
+        detail.Height = 43;
+        updatePage.Children.Add(detail);
+        var label = Text("检查更新", 13, Mint);
+        var button = ButtonFor(label.Text, label, session.Click);
+        button.Height = 37;
+        button.Margin = new(22, 3, 22, 10);
+        button.Background = accent;
+        updatePage.Children.Add(button);
+        updatePage.Children.Add(Note("仅手动检查，来源为 GitHub 正式版。"));
+        void Display()
+        {
+            detail.Text = session.Message;
+            label.Text = session.Label;
+            AutomationProperties.SetName(button, session.Label);
+            button.IsEnabled = !session.Busy;
+            button.Opacity = session.Busy ? .7 : 1;
+        }
+        Loaded += (_, _) => { session.Changed += Display; Display(); };
+        Unloaded += (_, _) => session.Changed -= Display;
+        Display();
     }
 
     void Confirm()
@@ -124,7 +197,7 @@ internal sealed class SettingsPanel : Border
         title.FontWeight = FontWeights.SemiBold;
         title.Margin = new(0, 4, 0, 6);
         confirmation.Children.Add(title);
-        confirmation.Children.Add(Note("将恢复系统任务栏，并把以下程序移到回收站。"));
+        confirmation.Children.Add(Note(Installation.User.IsInstalled ? "将恢复系统任务栏，移除快捷方式并回收程序。" : "将恢复系统任务栏，并把以下程序移到回收站。"));
         var path = Text(CurrentExe, 12);
         path.TextWrapping = TextWrapping.Wrap;
         path.Margin = new(9, 4, 9, 7);
@@ -135,7 +208,7 @@ internal sealed class SettingsPanel : Border
         confirmation.Children.Add(path);
         confirmation.Children.Add(Switch("同时移除个人设置和运行日志", false, v => clear = v));
         var actions = new UniformGrid { Columns = 2, Margin = new(0, 10, 0, 0) };
-        var cancel = ButtonFor("取消", Text("取消", 13), () => Page(true));
+        var cancel = ButtonFor("取消", Text("取消", 13), () => Page(1));
         cancel.Background = accent;
         actions.Children.Add(cancel);
         // A double click on the entry must not also confirm removal.
@@ -248,7 +321,11 @@ internal sealed class SettingsPanel : Border
             thumb.HorizontalAlignment = value ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             AutomationProperties.SetItemStatus(button, value ? "开" : "关");
         }
-        button = ButtonFor(name, Line(Text(name, 13), track), () => { value = !value; Display(); change(value); });
+        button = ButtonFor(name, Line(Text(name, 13), track), () =>
+        {
+            try { change(!value); value = !value; Display(); }
+            catch (Exception e) { MessageBox.Show(name + "修改失败。\n" + e.Message, "TideBar"); }
+        });
         button.MinHeight = 38;
         Display();
         return button;

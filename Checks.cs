@@ -65,6 +65,7 @@ internal sealed partial class Controller
         var lines = new List<string>();
         CheckMenuActions(lines);
         CheckInputIndicator(lines);
+        CheckUpdates(lines);
         CheckCorners(Main, dir, "dock", lines);
         CheckCorners(Tray, dir, "tray", lines);
         CheckWorkArea(lines);
@@ -109,6 +110,32 @@ internal sealed partial class Controller
         }
         lines.Add($"groups {groups.Count}, pins {pins.Count}, icons {icons.Values.Count(i => i != null)}, tray roles {string.Join(",", shell.Status.Keys)}");
         File.WriteAllLines(Path.Combine(dir, "checks.txt"), lines);
+    }
+
+    static void CheckUpdates(List<string> lines)
+    {
+        // Local fixture only. Diagnostics must never contact GitHub or install.
+        const string json = """
+            {"tag_name":"v1.0.10","draft":false,"prerelease":false,"assets":[
+                {"name":"TideBar.exe","state":"uploaded","size":123456,
+                 "browser_download_url":"https://github.com/langji3/TideBar/releases/download/v1.0.10/TideBar.exe",
+                 "digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]}
+            """;
+        Updates.Offer? Read(string text, int build) =>
+            Updates.Parse(System.Text.Encoding.UTF8.GetBytes(text), new Version(1, 0, build, 0));
+        if (Read(json, 9)?.Size != 123456 || Read(json, 10) != null || Read(json, 11) != null)
+            throw new InvalidOperationException("Update version ordering");
+        foreach (var bad in new[] {
+            json.Replace("false", "true"), json.Replace("v1.0.10", "v1.0.10-beta"),
+            json.Replace("sha256:", ""), json.Replace("github.com", "example.org"),
+            json.Replace("123456", "99999999"), json.Replace("TideBar.exe", "Other.exe")
+        })
+        {
+            try { Read(bad, 9); }
+            catch (InvalidDataException) { continue; }
+            throw new InvalidOperationException("Invalid release accepted");
+        }
+        lines.Add("OK: manual update metadata, numeric ordering, release, source, size and hash restrictions.");
     }
 
     static void CheckInputIndicator(List<string> lines)

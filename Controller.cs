@@ -364,6 +364,7 @@ internal sealed partial class Controller : IDisposable
     {
         if (disposed) return;
         disposed = true; ticker.Stop();
+        updates?.Dispose();
         inputIndicator?.Dispose();
         lease.Dispose();
         Menus.Close();

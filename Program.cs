@@ -9,6 +9,7 @@ internal static class Program
         {
             try { return BarLease.RunGuard(int.Parse(args[1]), args[2]); } catch { return 5; }
         }
+        if (Installation.User.Bootstrap(args) is int result) return result;
         return Run(args);
     }
 
@@ -86,6 +87,7 @@ internal static class Program
                 await bar.Prepare();
                 if (check) { bar.RenderCheck(args[1]); app.Shutdown(); return; }
                 bar.Start();
+                Installation.User.Acknowledge(args);
                 if (bench) { await bar.Benchmark(args[1]); app.Shutdown(); }
             }
             catch (Exception e) { AppLog.Write(e.ToString()); app.Shutdown(3); }

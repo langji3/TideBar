@@ -2,12 +2,12 @@ using System.Security.Cryptography;
 
 namespace TideBar;
 
-// The portable EXE is locked by both processes. A short-lived Windows
+// The running EXE is locked by both processes. A short-lived Windows
 // PowerShell command waits for normal shutdown, then recycles only the
 // confirmed, hash-matched file. No script, service or scheduled job is left.
 internal static class Removal
 {
-    internal static bool IsPortable()
+    internal static bool IsReleaseExecutable()
     {
         var info = FileVersionInfo.GetVersionInfo(CurrentExe);
         return info.ProductName == "TideBar" && info.FileDescription == "TideBar" &&
@@ -17,7 +17,7 @@ internal static class Removal
 
     internal static void Schedule(bool clear)
     {
-        if (!IsPortable()) throw new InvalidOperationException("Unexpected executable");
+        if (!IsReleaseExecutable()) throw new InvalidOperationException("Unexpected executable");
         var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
         var start = new ProcessStartInfo(shell)
         {

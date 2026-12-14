@@ -4,7 +4,7 @@ $framework = "$env:windir\Microsoft.NET\Framework64\v4.0.30319"
 $sdk = & $Dotnet --list-sdks | Where-Object { $_ -match '^(\d+)\.' -and [int]$Matches[1] -ge 10 } | Select-Object -Last 1
 if ($sdk -notmatch '^(\S+) \[(.+)\]') {throw 'Install .NET SDK 10 or provide -Dotnet path.'}
 $csc = Join-Path $Matches[2] "$($Matches[1])\Roslyn\bincore\csc.dll"
-$references = 'mscorlib','System','System.Core','System.Data','System.Xml','System.Runtime.Serialization','System.Drawing','System.Windows.Forms','Microsoft.CSharp','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework','WPF\UIAutomationClient','WPF\UIAutomationTypes','System.Xaml'
+$references = 'mscorlib','System','System.Core','System.Data','System.Xml','System.Runtime.Serialization','System.Net.Http','System.Drawing','System.Windows.Forms','Microsoft.CSharp','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework','WPF\UIAutomationClient','WPF\UIAutomationTypes','System.Xaml'
 $refs = foreach ($ref in $references) {"/r:$framework\$ref.dll"}
 [IO.Directory]::CreateDirectory($Output) | Out-Null
 $files = (Get-ChildItem -LiteralPath $PSScriptRoot -File -Filter '*.cs').FullName

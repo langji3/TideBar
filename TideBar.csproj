@@ -13,7 +13,7 @@
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
     <ApplicationIcon Condition="Exists('TideBar.ico')">TideBar.ico</ApplicationIcon>
     <Product>TideBar</Product>
-    <Version>1.0.6</Version>
+    <Version>1.0.7</Version>
     <DebugType>embedded</DebugType>
     <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
