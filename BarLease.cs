@@ -11,6 +11,7 @@ internal sealed class BarLease : IDisposable
     readonly string key = Id + "." + Guid.NewGuid().ToString("N");
     readonly EventWaitHandle ready, stop, beat, armed, failed;
     Process? guard;
+    long nextHeartbeat;
     nint leased;
     bool disposed;
     public bool Active => leased != 0;
@@ -41,12 +42,22 @@ internal sealed class BarLease : IDisposable
     }
     public bool Tick()
     {
-        if (disposed || guard == null || guard.HasExited || failed.WaitOne(0)) return false;
-        beat.Set();
+        if (disposed || guard == null || failed.WaitOne(0)) return false;
+        long now = Uptime.ElapsedMilliseconds;
+        if (now >= nextHeartbeat)
+        {
+            if (guard.HasExited || (Active && leased != ShellBar)) return false;
+            nextHeartbeat = now + 1000;
+            beat.Set();
+        }
         if (Active)
         {
-            if (leased != ShellBar) return false; // Explorer restarted. Let the new shell own the desktop.
-            if (IsWindowVisible(leased)) ShowWindowAsync(leased, 0);
+            if (!IsWindow(leased)) return false;
+            if (IsWindowVisible(leased))
+            {
+                if (leased != ShellBar) return false;
+                ShowWindowAsync(leased, 0);
+            }
         }
         return true;
     }
@@ -82,18 +93,17 @@ internal sealed class BarLease : IDisposable
         using var beat = EventWaitHandle.OpenExisting(key + ".beat");
         using var stop = EventWaitHandle.OpenExisting(key + ".stop");
         using var failed = EventWaitHandle.OpenExisting(key + ".failed");
+        // Wait directly on the parent handle. No separate polling loop, no
+        // extra process queries, immediate recovery even between heartbeats.
+        using var exited = new ProcessExit(owner);
+        WaitHandle[] signals = [stop, exited, beat];
         ready.Set();
-        var last = Stopwatch.StartNew();
-        while (!owner.HasExited)
+        while (true)
         {
-            int s = WaitHandle.WaitAny([stop, beat], 500);
-            if (s == 0) break;
-            if (s == 1) last.Restart();
-            if (last.ElapsedMilliseconds > 8000 && armed.WaitOne(0))
-            {
-                if (beat.WaitOne(1000)) { last.Restart(); continue; }
-                failed.Set(); break;
-            }
+            int s = WaitHandle.WaitAny(signals, 9000);
+            if (s == 2) continue;
+            if (s == WaitHandle.WaitTimeout && !armed.WaitOne(0)) continue;
+            break;
         }
         if (armed.WaitOne(0))
         {
@@ -102,5 +112,11 @@ internal sealed class BarLease : IDisposable
             return ok ? 0 : 1;
         }
         return 0;
+    }
+
+    sealed class ProcessExit : WaitHandle
+    {
+        public ProcessExit(Process process) =>
+            SafeWaitHandle = new Microsoft.Win32.SafeHandles.SafeWaitHandle(process.Handle, ownsHandle: false);
     }
 }

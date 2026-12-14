@@ -51,7 +51,7 @@ internal sealed class FloatingWindow : Window
     }
 }
 
-internal record Arrangement(int MainX, int TrayX)
+internal readonly record struct Arrangement(int MainX, int TrayX)
 {
     // Compute in device-independent pixels. Keep centered while possible, then use left hand slack.
     internal static Arrangement Plan(double width, int mainWidth, int trayWidth)

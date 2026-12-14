@@ -5,11 +5,18 @@ internal static class Program
     [STAThread]
     internal static int Main(string[] args)
     {
-        if (args.Length == 2 && args[0] == "--make-icon") { Brand.Icon(args[1]); return 0; }
         if (args.Length == 3 && args[0] == "--guard")
         {
             try { return BarLease.RunGuard(int.Parse(args[1]), args[2]); } catch { return 5; }
         }
+        return Run(args);
+    }
+
+    // Keep the recovery process free of the WPF startup path and its JIT cost.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int Run(string[] args)
+    {
+        if (args.Length == 2 && args[0] == "--make-icon") { Brand.Icon(args[1]); return 0; }
         if (args.Length == 2 && args[0] == "--verify-lease")
         {
             var record = args[1];

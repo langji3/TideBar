@@ -63,6 +63,7 @@ internal sealed partial class Controller
             png.Save(file);
         }
         var lines = new List<string>();
+        CheckMenuActions(lines);
         CheckCorners(Main, dir, "dock", lines);
         CheckCorners(Tray, dir, "tray", lines);
         CheckWorkArea(lines);
@@ -110,6 +111,38 @@ internal sealed partial class Controller
         File.WriteAllLines(Path.Combine(dir, "checks.txt"), lines);
     }
 
+    void CheckMenuActions(List<string> lines)
+    {
+        string[] browsers = ["chrome", "msedge", "firefox", "brave", "vivaldi", "chromium"];
+        var saved = groups;
+        try
+        {
+            foreach (string app in browsers.Concat(new[] { "ChatGPT", "notepad", "explorer", "chrome-helper", "WindowsTerminal" }))
+            {
+                bool browser = browsers.Contains(app);
+                string path = Path.Combine(Environment.SystemDirectory, app + ".exe");
+                var window = new Client(0, path, "", "Sample", "sample");
+                foreach (int count in new[] { 0, 1, 2 })
+                {
+                    var g = new Group(app, app, path, path, Enumerable.Repeat(window, count).ToArray(), true);
+                    groups = [g];
+                    var cell = AppCells(false, false).Single(c => c.Id == app);
+                    if ((cell.Middle != null) != browser)
+                        throw new InvalidOperationException("Invalid middle click for " + app);
+                    foreach (bool compact in new[] { false, true })
+                    {
+                        var entries = AppEntries(g, compact);
+                        if (entries.Any(x => x.Name == "新开窗口") != (count > 0 && browser)
+                            || entries.Any(x => x.Name == "打开") != (count == 0)
+                            || entries.Last().Name == "-")
+                            throw new InvalidOperationException("Invalid menu for " + app);
+                    }
+                }
+            }
+            lines.Add("OK: browser menu and middle-click policies, 11 executables, 0/1/2 windows.");
+        }
+        finally { groups = saved; }
+    }
     void CheckWorkArea(List<string> lines)
     {
         // The inactive main window may still fill the work area under a dialog.

@@ -105,8 +105,10 @@ internal static class Desktop
         {
             var type = Type.GetTypeFromProgID("WScript.Shell");
             if (type == null) return file;
-            shell = Activator.CreateInstance(type); link = ((dynamic)shell!).CreateShortcut(file);
-            string path = ((dynamic)link).TargetPath;
+            shell = Activator.CreateInstance(type);
+            link = type.InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, shell, [file]);
+            if (link == null) return file;
+            var path = link.GetType().InvokeMember("TargetPath", System.Reflection.BindingFlags.GetProperty, null, link, null) as string;
             return string.IsNullOrEmpty(path) ? file : Environment.ExpandEnvironmentVariables(path);
         }
         catch { return file; }

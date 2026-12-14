@@ -9,12 +9,16 @@ internal static class Art
 {
     public static readonly FontFamily UI = new("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI");
     public static readonly FontFamily Symbols = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    static readonly Dictionary<string, Brush> Palette = new();
     public static readonly Brush White = Paint("#FFF4FBFA"), Mint = Paint("#FF6CE8C9"), Frost = Paint("#CCDEF6F3");
     public static bool Motion = true;
     public static Brush Paint(string color)
     {
-        var brush = (SolidColorBrush)new BrushConverter().ConvertFromString(color)!;
-        brush.Freeze(); return brush;
+        if (Palette.TryGetValue(color, out var existing)) return existing;
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+        brush.Freeze();
+        Palette.Add(color, brush);
+        return brush;
     }
     public static LinearGradientBrush Gradient(string a, string b, double angle = 90)
     {

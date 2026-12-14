@@ -34,6 +34,7 @@ internal sealed class Tile : Grid
     string state = "";
     Point? down;
     bool dragged;
+    bool suppressRightUp;
     public Tile(Strip strip, Cell model)
     {
         owner = strip;
@@ -61,6 +62,12 @@ internal sealed class Tile : Grid
         Bind(model, true);
         MouseEnter += (_, _) => { if (down == null) owner.Hover(this); };
         MouseLeave += (_, _) => { if (down == null) Rest(); };
+        PreviewMouseDown += (_, e) =>
+        {
+            tip.IsOpen = false;
+            suppressRightUp = Menus.DismissFromStrip(this, e.ChangedButton);
+        };
+        ToolTipOpening += (_, e) => { if (Menus.Open) e.Handled = true; };
         MouseLeftButtonDown += (_, e) =>
         {
             if (e.ChangedButton != MouseButton.Left) return;
@@ -87,12 +94,17 @@ internal sealed class Tile : Grid
             if (move) owner.Dropped(Model.Id, end.X);
             else if (pos.X >= 0 && pos.X <= Width && pos.Y >= 0 && pos.Y <= Height)
             {
-                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && Model.Middle != null) Model.Middle();
+                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && Model.Movable) Model.Middle?.Invoke();
                 else Model.Primary();
             }
         };
         LostMouseCapture += (_, _) => { if (down != null) { down = null; dragged = false; owner.DragHint(null); Rest(); } };
-        MouseRightButtonUp += (_, e) => { tip.IsOpen = false; e.Handled = true; (Model.Secondary ?? owner.Options)(); };
+        MouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            if (!suppressRightUp) (Model.Secondary ?? owner.Options)();
+            suppressRightUp = false;
+        };
         MouseUp += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { tip.IsOpen = false; Model.Middle?.Invoke(); e.Handled = true; } };
         MouseWheel += (_, e) => { if (Model.Wheel != null) { Model.Wheel(e.Delta); e.Handled = true; } };
     }
@@ -105,12 +117,14 @@ internal sealed class Tile : Grid
     {
         Model = model; Width = model.Width;
         if (Height != owner.Height) FitHeight(owner.Height);
-        if (caption.Text != model.Tooltip)
-        {
-            caption.Text = model.Tooltip;
-            AutomationProperties.SetName(this, model.Tooltip);
-        }
+        UpdateTooltip(model.Tooltip);
         if (refresh) SetVisual(model.Visual());
+    }
+    public void UpdateTooltip(string text)
+    {
+        if (caption.Text == text) return;
+        caption.Text = text;
+        AutomationProperties.SetName(this, text);
     }
     public void SetVisual(FrameworkElement element)
     {
@@ -177,6 +191,7 @@ internal sealed class Strip : Grid
         Row.Margin = new(inset, 0, 0, 0);
         Children.Add(plate); Children.Add(selection); Children.Add(hover); Children.Add(Row); Children.Add(dragHint);
         MouseLeave += (_, _) => Tween(hover, OpacityProperty, 0, 135);
+        MouseDown += (_, _) => Menus.Close();
         MouseRightButtonUp += (_, e) => { if (!e.Handled) Options(); };
         Surface(false);
     }

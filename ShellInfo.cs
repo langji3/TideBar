@@ -12,6 +12,7 @@ internal static class ShellInfo
         public static Probe Empty => new("", "", [], []);
     }
     static AutomationElement? frame;
+    static AutomationElement? widgets;
     static readonly Dictionary<string, AutomationElement> tray = new();
     static readonly object sync = new();
     static string Role(string id, string cls, string name)
@@ -41,8 +42,34 @@ internal static class ShellInfo
         catch { }
         return false;
     }
-    internal static void Invalidate() { lock (sync) { frame = null; tray.Clear(); } }
+    internal static void Invalidate() { lock (sync) { frame = null; widgets = null; tray.Clear(); } }
     static readonly Regex Degree = new(@"(?<!\d)[−-]?\d{1,3}\s*°(?:[CF])?|[−-]?\d{1,3}[℃℉]", RegexOptions.CultureInvariant);
+    // Reuse the small set of shell providers between full discovery passes.
+    // A status change need not re-enumerate all app buttons or read their names.
+    internal static Probe Refresh(Probe previous)
+    {
+        if (frame == null) return previous;
+        var sample = new Probe(previous.Temperature, previous.Weather, previous.PinIds, []);
+        try
+        {
+            if (widgets != null)
+            {
+                var name = widgets.Current.Name;
+                if (name != previous.Weather)
+                {
+                    var value = Degree.Match(name);
+                    if (value.Success) sample = sample with
+                    {
+                        Temperature = value.Value.Replace(" ", "").Replace("℃", "°").Replace("°C", "°"),
+                        Weather = name
+                    };
+                }
+            }
+        }
+        catch { widgets = null; }
+        ReadTray(sample);
+        return sample;
+    }
     internal static Probe Read(bool diagnostic = false)
     {
         string degrees = "", kind = "";
@@ -75,7 +102,7 @@ internal static class ShellInfo
                     if (cls.Contains("AugmentedEntry") || id.Contains("Widgets") || cls.Contains("Widget"))
                     {
                         var name = e.Cached.Name; var m = Degree.Match(name);
-                        if (m.Success) { degrees = m.Value.Replace(" ", "").Replace("℃", "°").Replace("°C", "°"); kind = name; }
+                        if (m.Success) { widgets = e; degrees = m.Value.Replace(" ", "").Replace("℃", "°").Replace("°C", "°"); kind = name; }
                     }
                 }
                 catch (ElementNotAvailableException) { }
@@ -83,6 +110,11 @@ internal static class ShellInfo
         }
         catch (Exception e) { frame = null; trace.Add(e.GetType().Name); }
         var result = new Probe(degrees, kind, order.ToArray(), trace.ToArray());
+        ReadTray(result);
+        return result;
+    }
+    static void ReadTray(Probe result)
+    {
         KeyValuePair<string, AutomationElement>[] entries;
         lock (sync) entries = tray.ToArray();
         foreach (var (role, element) in entries)
@@ -90,7 +122,6 @@ internal static class ShellInfo
             try { result.Status[role] = element.Current.Name; }
             catch { lock (sync) tray.Remove(role); }
         }
-        return result;
     }
 }
 

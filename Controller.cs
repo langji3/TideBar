@@ -27,7 +27,8 @@ internal sealed partial class Controller : IDisposable
     string? selected;
     bool scanBusy, infoBusy, disposed, hidden, preview, failSafe;
     long revealUntil;
-    int ticks;
+    long nextScan, nextStatus, nextDiscovery, nextHealth, nextPlacement;
+    bool shellEvents;
     double dpi = 1;
     Drawing.Rectangle screen;
     int appWidth = 40;
@@ -39,8 +40,8 @@ internal sealed partial class Controller : IDisposable
         this.preview = preview;
         prefs = settings ?? Preferences.Load();
         Motion = prefs.Animations;
-        Main.Options = () => Options(Main);
-        Tray.Options = () => Options(Tray);
+        Main.Options = () => Options(Main.Tiles.FirstOrDefault(t => t.IsMouseOver) as UIElement ?? Main);
+        Tray.Options = () => Options(Tray.Tiles.FirstOrDefault(t => t.IsMouseOver) as UIElement ?? Tray);
         Main.Move = Reorder;
         dock.AllowDrop = true;
         dock.DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None; e.Handled = true; };
@@ -68,6 +69,10 @@ internal sealed partial class Controller : IDisposable
             foreach (var t in images.Result) icons[t.Key] = t.Image;
         MeasureScreen();
         Layout(false);
+        var now = Uptime.ElapsedMilliseconds;
+        nextDiscovery = now + (shell.PinIds.Length == 0 ? 15000 : 60000);
+        nextStatus = now + 5000;
+        nextScan = now + 1200;
     }
     void MeasureScreen()
     {
@@ -82,7 +87,7 @@ internal sealed partial class Controller : IDisposable
         source?.AddHook(Message);
         HotExit = RegisterHotKey(dock.Handle, 1, 0x4003, 0x79);
         HotShow = RegisterHotKey(dock.Handle, 2, 0x4003, 0x78);
-        RegisterShellHookWindow(dock.Handle);
+        shellEvents = RegisterShellHookWindow(dock.Handle);
         if (!preview && !lease.Start())
         {
             preview = true;
@@ -114,10 +119,11 @@ internal sealed partial class Controller : IDisposable
         {
             if (w == 0x8006 && l != 0) { alerts.Add(l); Mark(true); }
             if (w == 2) alerts.Remove(l);
-            if (w == 1 || w == 2 || w == 4 || w == 0x8004) refreshScan = true;
+            if (w == 1 || w == 2) refreshScan = true;
             if ((w == 4 || w == 0x8004) && l != 0 && l != foreground)
             {
-                foreground = l; alerts.Remove(l); Mark(false);
+                foreground = l; alerts.Remove(l); Mark(false); nextPlacement = 0;
+                if (selected == null && Pid(l) != CurrentPid) refreshScan = true;
             }
         }
         if (msg == 0x7e || msg == 0x2e0 || msg == taskbarCreated)
@@ -170,7 +176,6 @@ internal sealed partial class Controller : IDisposable
     void Tick()
     {
         if (disposed) return;
-        ticks++;
         if (quit.WaitOne(0)) { Exit(); return; }
         if (show.WaitOne(0)) Reveal();
         if (!preview && !lease.Tick())
@@ -187,20 +192,36 @@ internal sealed partial class Controller : IDisposable
             Reveal(); return;
         }
         var fg = GetForegroundWindow();
-        bool full = FullScreen(fg, screen);
-        if (full != hidden)
+        long now = Uptime.ElapsedMilliseconds;
+        if (fg != foreground || now >= nextPlacement || refreshScan || shownBand is { Hidden: true })
         {
-            hidden = full;
-            if (full) { Menus.Close(); dock.Conceal(); status.Conceal(); }
-            else Layout(true);
+            nextPlacement = now + 240;
+            bool full = FullScreen(fg, screen);
+            if (full != hidden)
+            {
+                hidden = full;
+                if (full) { Menus.Close(); dock.Conceal(); status.Conceal(); }
+                else Layout(true);
+            }
+            else if (!hidden) Position(fg);
         }
         if (hidden) return;
-        Position(fg);
         if (fg != foreground) { foreground = fg; alerts.Remove(fg); Mark(false); }
-        if ((refreshScan || ticks % 9 == 0) && !scanBusy) { refreshScan = false; RefreshApps(); }
-        if (ticks % 40 == 0 && !infoBusy) RefreshStatus();
-        if (ticks % 8 == 0)
+        if ((refreshScan || now >= nextScan) && !scanBusy && !Menus.Open && Mouse.Captured == null)
         {
+            // New HWNDs sometimes receive their title only after the first event.
+            nextScan = now + (refreshScan ? 650 : shellEvents ? 8000 : 1200);
+            refreshScan = false;
+            RefreshApps();
+        }
+        if (now >= nextStatus && !infoBusy)
+        {
+            nextStatus = now + 5000;
+            RefreshStatus();
+        }
+        if (now >= nextHealth)
+        {
+            nextHealth = now + 1000;
             dock.EnsureShown(); status.EnsureShown();
             CheckStatus();
         }
@@ -212,14 +233,25 @@ internal sealed partial class Controller : IDisposable
         {
             var next = await Task.Run(Desktop.Scan);
             if (disposed) return;
-            if (Mouse.Captured != null || Menus.Open) return;
-            if (next.Count == clients.Count && next.ToHashSet().SetEquals(clients)) return;
+            if (Mouse.Captured != null || Menus.Open) { refreshScan = true; return; }
+            if (next.SequenceEqual(clients)) return;
             clients = next;
             var nextGroups = Desktop.Build(clients, pins, order.ToArray(), prefs);
             bool changed = !groups.Select(x => x.Key).SequenceEqual(nextGroups.Select(x => x.Key));
             groups = nextGroups;
             alerts.RemoveWhere(h => !IsWindow(h));
-            if (changed) Layout(true); else Mark(true);
+            if (changed)
+            {
+                var live = new HashSet<string>(groups.Select(g => g.Key), StringComparer.OrdinalIgnoreCase);
+                foreach (var key in icons.Keys.Where(key => !live.Contains(key)).ToArray()) icons.Remove(key);
+                Layout(true);
+            }
+            else
+            {
+                foreach (var group in groups)
+                    Main.Get(group.Key)?.UpdateTooltip(AppLabel(group));
+                Mark(true);
+            }
         }
         finally { scanBusy = false; }
     }
@@ -228,11 +260,16 @@ internal sealed partial class Controller : IDisposable
         infoBusy = true;
         try
         {
-            var sample = await Task.Run(() => ShellInfo.Read());
+            var previous = shell;
+            var now = Uptime.ElapsedMilliseconds;
+            bool discover = now >= nextDiscovery;
+            if (discover) nextDiscovery = now + (previous.PinIds.Length == 0 ? 15000 : 60000);
+            var sample = await Task.Run(() => discover ? ShellInfo.Read() : ShellInfo.Refresh(previous));
             if (disposed) return;
             if (sample.PinIds.Length > 0)
             {
-                foreach (var item in sample.PinIds) if (!order.Contains(item)) order.Add(item);
+                if (sample.PinIds != previous.PinIds)
+                    foreach (var item in sample.PinIds) if (!order.Contains(item)) order.Add(item);
                 shell = sample;
             }
             CheckStatus();

@@ -1,4 +1,3 @@
-using System.Windows.Controls.Primitives;
 using System.Windows.Markup;
 using static TideBar.Art;
 
@@ -10,26 +9,46 @@ internal sealed record Entry(string Name, Action? Action = null, string Icon = "
 }
 internal static class Menus
 {
-    static ContextMenu? current;
-    internal static bool Open => current?.IsOpen == true;
-    internal static void Close() { if (current != null) current.IsOpen = false; }
-    static readonly ControlTemplate MenuTemplate = (ControlTemplate)XamlReader.Parse("""
-        <ControlTemplate TargetType="ContextMenu" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-          <Border Background="#FC102725" CornerRadius="15" BorderBrush="#365C877F" BorderThickness="0.65" Padding="5">
-            <ScrollViewer CanContentScroll="False" VerticalScrollBarVisibility="Auto" MaxHeight="520">
-              <ItemsPresenter/>
-            </ScrollViewer>
-          </Border>
-        </ControlTemplate>
-        """);
+    static Window? current;
+    static UIElement? anchorElement;
+    static WeakReference<UIElement>? lastDismissed;
+    static long dismissedAt;
+    internal static bool Open => current != null;
+    internal static void Close()
+    {
+        var menu = current;
+        current = null;
+        anchorElement = null;
+        menu?.Close();
+    }
+
+    // The strips are deliberately non-activating. An ordinary ContextMenu on
+    // them cannot rely on foreground mouse capture to observe outside clicks.
+    internal static bool DismissFromStrip(UIElement anchor, MouseButton button)
+    {
+        // WM_ACTIVATE can precede the mouse-down on the same icon. In that
+        // case the popup just closed itself and the right-up must not reopen it.
+        bool justClosed = Uptime.ElapsedMilliseconds - dismissedAt < 250 &&
+            lastDismissed != null && lastDismissed.TryGetTarget(out var last) && last == anchor;
+        bool toggle = button == MouseButton.Right && (anchorElement == anchor || justClosed);
+        lastDismissed = null;
+        Close();
+        return toggle;
+    }
     static readonly ControlTemplate RowTemplate = (ControlTemplate)XamlReader.Parse("""
-        <ControlTemplate TargetType="MenuItem" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-          <Border Name="plate" Background="Transparent" CornerRadius="9" Padding="{TemplateBinding Padding}">
-            <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/>
+        <ControlTemplate TargetType="Button" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+          <Border Name="plate" Background="Transparent" CornerRadius="9" Padding="{TemplateBinding Padding}" BorderThickness="1">
+            <ContentPresenter VerticalAlignment="Center"/>
           </Border>
           <ControlTemplate.Triggers>
-            <Trigger Property="IsHighlighted" Value="True">
+            <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="plate" Property="Background" Value="#2247FFDB"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="plate" Property="BorderBrush" Value="#9077E2D0"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="plate" Property="Background" Value="#4247FFDB"/>
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -37,32 +56,46 @@ internal static class Menus
     public static void Show(UIElement anchor, IEnumerable<Entry> entries)
     {
         Close();
-        var menu = new ContextMenu
+        if (PresentationSource.FromVisual(anchor) == null) return;
+        lastDismissed = null;
+        var stack = new StackPanel();
+        var list = new ScrollViewer
         {
-            Placement = PlacementMode.Top,
-            PlacementTarget = anchor,
-            VerticalOffset = -7,
-            Template = MenuTemplate,
-            MinWidth = 225,
-            MaxWidth = 400,
-            HasDropShadow = false,
-            StaysOpen = false,
-            FontFamily = UI
+            Content = stack,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        current = menu;
+        var surface = new Border
+        {
+            Background = Paint("#FC102725"),
+            CornerRadius = new(15),
+            BorderBrush = Paint("#365C877F"),
+            BorderThickness = new(.65),
+            Padding = new(5),
+            Child = list,
+            MinWidth = 225,
+            MaxWidth = 400
+        };
+        var menu = new Window
+        {
+            Title = "TideBar · 菜单",
+            WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            ShowInTaskbar = FloatingWindow.Inspect,
+            Topmost = true,
+            AllowsTransparency = true,
+            Background = Brushes.Transparent,
+            Content = surface,
+            FontFamily = UI,
+            ShowActivated = true
+        };
+        var rows = new List<Button>();
         foreach (var item in entries)
         {
             if (item.Name == "-")
             {
-                menu.Items.Add(new MenuItem
-                {
-                    Template = RowTemplate,
-                    Height = 10,
-                    IsEnabled = false,
-                    IsHitTestVisible = false,
-                    Padding = new(0),
-                    Header = new Border { Height = 1, Background = Paint("#20BDFFF0") }
-                });
+                stack.Children.Add(new Border { Height = 1, Margin = new(4, 4, 4, 4), Background = Paint("#20BDFFF0") });
                 continue;
             }
             var line = new DockPanel { LastChildFill = true };
@@ -80,12 +113,73 @@ internal static class Menus
             title.HorizontalAlignment = HorizontalAlignment.Left;
             if (item.Emphasis) title.FontWeight = FontWeights.SemiBold;
             line.Children.Add(title);
-            var row = new MenuItem { Header = line, Template = RowTemplate, MinHeight = 32, Padding = new(10, 6, 10, 6), IsEnabled = item.Action != null };
+            var row = new Button { Content = line, Template = RowTemplate, MinHeight = 32, Padding = new(9, 5, 9, 5), IsEnabled = item.Action != null, FocusVisualStyle = null };
             System.Windows.Automation.AutomationProperties.SetName(row, item.Name);
-            if (item.Action != null) row.Click += (_, _) => { menu.IsOpen = false; anchor.Dispatcher.InvokeAsync(item.Action, DispatcherPriority.Background); };
-            menu.Items.Add(row);
+            if (item.Action != null)
+            {
+                rows.Add(row);
+                row.Click += (_, _) =>
+                {
+                    if (current != menu) return;
+                    Close();
+                    anchor.Dispatcher.InvokeAsync(item.Action, DispatcherPriority.Input);
+                };
+            }
+            stack.Children.Add(row);
         }
-        menu.Closed += (_, _) => { if (current == menu) current = null; };
-        menu.IsOpen = true;
+        var at = anchor.PointToScreen(new Point(anchor.RenderSize.Width / 2, 0));
+        var screen = Forms.Screen.FromPoint(new Drawing.Point((int)at.X, (int)at.Y)).Bounds;
+        double scale = VisualTreeHelper.GetDpi(anchor).DpiScaleX;
+        var max = new Size(Math.Min(400, screen.Width / scale - 16), Math.Max(40, Math.Min(532, (at.Y - screen.Top) / scale - 15)));
+        surface.Measure(max);
+        menu.Width = Math.Ceiling(Math.Min(max.Width, surface.DesiredSize.Width));
+        menu.Height = Math.Ceiling(Math.Min(max.Height, surface.DesiredSize.Height));
+        menu.Left = Math.Max(screen.Left / scale + 8, Math.Min(at.X / scale - menu.Width / 2, screen.Right / scale - 8 - menu.Width));
+        menu.Top = Math.Max(screen.Top / scale + 8, at.Y / scale - menu.Height - 7);
+        var hwnd = new WindowInteropHelper(menu).EnsureHandle();
+        if (!FloatingWindow.Inspect) SetStyle(hwnd, -20, Style(hwnd, -20) | 0x80);
+        var previous = GetForegroundWindow();
+        void Dismiss()
+        {
+            if (current == menu) Close();
+        }
+        menu.Deactivated += (_, _) =>
+        {
+            if (current != menu) return;
+            lastDismissed = new(anchor);
+            dismissedAt = Uptime.ElapsedMilliseconds;
+            Dismiss();
+        };
+        menu.Closed += (_, _) =>
+        {
+            anchor.IsVisibleChanged -= AnchorVisibilityChanged;
+            if (current == menu) { current = null; anchorElement = null; }
+        };
+        void AnchorVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (!anchor.IsVisible) Dismiss();
+        }
+        anchor.IsVisibleChanged += AnchorVisibilityChanged;
+        menu.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                Dismiss();
+                if (IsWindow(previous) && !IsIconic(previous)) SetForegroundWindow(previous);
+            }
+            else if ((e.Key == Key.Up || e.Key == Key.Down) && rows.Count > 0)
+            {
+                int index = rows.FindIndex(r => r.IsKeyboardFocused);
+                int next = e.Key == Key.Down ? (index + 1) % rows.Count : (index <= 0 ? rows.Count : index) - 1;
+                rows[next].Focus();
+                rows[next].BringIntoView();
+                e.Handled = true;
+            }
+        };
+        current = menu;
+        anchorElement = anchor;
+        menu.Show();
+        if (current == menu && !menu.IsActive) menu.Activate();
     }
 }

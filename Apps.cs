@@ -3,6 +3,7 @@ namespace TideBar;
 
 internal sealed partial class Controller
 {
+    static string AppLabel(Group group) => group.Windows.Length > 1 ? $"{group.Name} · {group.Windows.Length} 个窗口" : group.Name;
     List<Cell> AppCells(bool small, bool tiny)
     {
         var items = new List<Cell>();
@@ -15,13 +16,32 @@ internal sealed partial class Controller
         foreach (var group in groups)
         {
             var key = group.Key;
-            var label = group.Windows.Length > 1 ? $"{group.Name} · {group.Windows.Length} 个窗口" : group.Name;
+            var label = AppLabel(group);
+            Action? newWindow = BrowserLaunch.For(group) != null ? () => NewBrowserWindow(key) : null;
             items.Add(new(key, appWidth, label, () => Visual(group, size), () => Use(key), () => AppMenu(key),
-                () => Latest(key)?.Launch(), d => Cycle(key, d), true));
+                newWindow, d => Cycle(key, d), true));
         }
         return items;
     }
     Group? Latest(string key) => groups.FirstOrDefault(g => g.Key == key);
+    void NewBrowserWindow(string key)
+    {
+        if (Latest(key) is not Group group || BrowserLaunch.For(group) is not BrowserLaunch browser) return;
+        try
+        {
+            using var request = Process.Start(new ProcessStartInfo(browser.Executable, browser.Arguments)
+            {
+                UseShellExecute = false
+            });
+            refreshScan = true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("Browser launch: " + ex.GetType().Name);
+            MessageBox.Show("未能打开 " + group.Name + " 的新窗口，请检查浏览器是否仍安装在原位置。",
+                "TideBar", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
     FrameworkElement Visual(Group g, int size)
     {
         if (icons.TryGetValue(g.Key, out var icon) && icon != null) return Image(icon, size);
@@ -33,7 +53,9 @@ internal sealed partial class Controller
     {
         var result = await Task.Run(() => Icons.Get(g));
         if (disposed) return;
-        icons[g.Key] = result; getting.Remove(g.Key);
+        getting.Remove(g.Key);
+        if (Latest(g.Key) == null) return;
+        icons[g.Key] = result;
         if (result != null) Main.Get(g.Key)?.SetVisual(Image(result, IconSize));
     }
     void Use(string key)
@@ -57,19 +79,24 @@ internal sealed partial class Controller
     }
     void AppMenu(string key, bool compact = false)
     {
-        if (Latest(key) is not Group g) return;
+        if (Latest(key) is Group group) Menus.Show(Anchor(key), AppEntries(group, compact));
+    }
+    List<Entry> AppEntries(Group g, bool compact)
+    {
+        var key = g.Key;
         var entries = new List<Entry> { new(g.Name, null, Hint: g.Windows.Length > 0 ? $"{g.Windows.Length} 个窗口" : "已固定", Emphasis: true, Bitmap: icons.GetValueOrDefault(key)) };
         foreach (var window in g.Windows)
         {
-            entries.Add(new(window.Title, () => { if (Valid(window)) Activate(window.Hwnd); },
+            string title = Valid(window) ? Caption(window.Hwnd) : "";
+            entries.Add(new(title.Length == 0 ? window.Title : title, () => { if (Valid(window)) Activate(window.Hwnd); },
                 IsIconic(window.Hwnd) ? "\uE921" : "\uE8A7", Checked: GetForegroundWindow() == window.Hwnd));
         }
-        entries.Add(Entry.Line);
-        if (!key.StartsWith("frame-") && !key.StartsWith("pid-"))
-        {
-            entries.Add(new(g.Windows.Length > 0 ? "新开窗口" : "打开", g.Launch, "\uE710", "中键"));
-            if (!compact) entries.Add(new(g.Fixed ? "从 TideBar 取消固定" : "固定到 TideBar", () => PinOrRemove(g), g.Fixed ? "\uE77A" : "\uE718"));
-        }
+        bool browser = BrowserLaunch.For(g) != null;
+        if (!compact || browser) entries.Add(Entry.Line);
+        if (g.Windows.Length == 0) entries.Add(new("打开", g.Launch, "\uE8A7"));
+        else if (browser) entries.Add(new("新开窗口", () => NewBrowserWindow(key), "\uE710", "中键"));
+        if (!compact && !key.StartsWith("frame-") && !key.StartsWith("pid-"))
+            entries.Add(new(g.Fixed ? "从 TideBar 取消固定" : "固定到 TideBar", () => PinOrRemove(g), g.Fixed ? "\uE77A" : "\uE718"));
         if (!compact && g.Windows.Length == 1)
         {
             var w = g.Windows[0];
@@ -81,7 +108,7 @@ internal sealed partial class Controller
             entries.Add(new("任务栏设置", () => Options(Anchor(key)), "\uE713"));
             entries.Add(new("退出并恢复系统任务栏", Exit, "\uE711"));
         }
-        Menus.Show(Anchor(key), entries);
+        return entries;
     }
     void PinOrRemove(Group g)
     {
