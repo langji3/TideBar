@@ -132,6 +132,9 @@ internal sealed partial class Controller
                     foreach (bool compact in new[] { false, true })
                     {
                         var entries = AppEntries(g, compact);
+                        if (entries.Any(e => e.Name.StartsWith("退出") || e.Name.StartsWith("卸载")) ||
+                            entries.Count(e => e.Name == "TideBar 设置") != (compact ? 0 : 1))
+                            throw new InvalidOperationException("Management controls leaked into the application menu");
                         if (entries.Any(x => x.Name == "新开窗口") != (count > 0 && browser)
                             || entries.Any(x => x.Name == "打开") != (count == 0)
                             || entries.Last().Name == "-")

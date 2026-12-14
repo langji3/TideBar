@@ -35,9 +35,9 @@ internal static class Menus
         Close();
         return toggle;
     }
-    static readonly ControlTemplate RowTemplate = (ControlTemplate)XamlReader.Parse("""
+    internal static readonly ControlTemplate RowTemplate = (ControlTemplate)XamlReader.Parse("""
         <ControlTemplate TargetType="Button" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-          <Border Name="plate" Background="Transparent" CornerRadius="9" Padding="{TemplateBinding Padding}" BorderThickness="1">
+          <Border Name="plate" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}" BorderThickness="1">
             <ContentPresenter VerticalAlignment="Center"/>
           </Border>
           <ControlTemplate.Triggers>
@@ -53,32 +53,28 @@ internal static class Menus
           </ControlTemplate.Triggers>
         </ControlTemplate>
         """);
-    public static void Show(UIElement anchor, IEnumerable<Entry> entries)
+    static (Window Window, Border Surface) CreatePanel(string title, FrameworkElement content, bool settings)
     {
-        Close();
-        if (PresentationSource.FromVisual(anchor) == null) return;
-        lastDismissed = null;
-        var stack = new StackPanel();
         var list = new ScrollViewer
         {
-            Content = stack,
+            Content = content,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         var surface = new Border
         {
-            Background = Paint("#FC102725"),
-            CornerRadius = new(15),
+            Background = Paint(settings ? "#FF102725" : "#FC102725"),
+            CornerRadius = new(settings ? 16 : 15),
             BorderBrush = Paint("#365C877F"),
-            BorderThickness = new(.65),
-            Padding = new(5),
+            BorderThickness = new(settings ? 1 : .65),
+            Padding = new(settings ? 0 : 5),
             Child = list,
             MinWidth = 225,
             MaxWidth = 400
         };
         var menu = new Window
         {
-            Title = "TideBar · 菜单",
+            Title = title,
             WindowStyle = WindowStyle.None,
             ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.Manual,
@@ -90,6 +86,15 @@ internal static class Menus
             FontFamily = UI,
             ShowActivated = true
         };
+        return (menu, surface);
+    }
+    public static void Show(UIElement anchor, IEnumerable<Entry> entries)
+    {
+        Close();
+        if (PresentationSource.FromVisual(anchor) == null) return;
+        lastDismissed = null;
+        var stack = new StackPanel();
+        var (menu, surface) = CreatePanel("TideBar · 菜单", stack, false);
         var rows = new List<Button>();
         foreach (var item in entries)
         {
@@ -113,7 +118,7 @@ internal static class Menus
             title.HorizontalAlignment = HorizontalAlignment.Left;
             if (item.Emphasis) title.FontWeight = FontWeights.SemiBold;
             line.Children.Add(title);
-            var row = new Button { Content = line, Template = RowTemplate, MinHeight = 32, Padding = new(9, 5, 9, 5), IsEnabled = item.Action != null, FocusVisualStyle = null };
+            var row = new Button { Content = line, Template = RowTemplate, Background = Brushes.Transparent, MinHeight = 32, Padding = new(9, 5, 9, 5), IsEnabled = item.Action != null, FocusVisualStyle = null };
             System.Windows.Automation.AutomationProperties.SetName(row, item.Name);
             if (item.Action != null)
             {
@@ -127,6 +132,22 @@ internal static class Menus
             }
             stack.Children.Add(row);
         }
+        Present(anchor, menu, surface, rows);
+    }
+    internal static void Settings(UIElement anchor, FrameworkElement content)
+    {
+        Close();
+        if (PresentationSource.FromVisual(anchor) == null) return;
+        lastDismissed = null;
+        var (menu, surface) = CreatePanel("TideBar 设置", content, true);
+        // Rebuilding the icon row can detach the original tile while the user
+        // changes the size. Follow the persistent strip for the panel lifetime.
+        var strip = Window.GetWindow(anchor)?.Content as Strip;
+        Present(strip ?? anchor, menu, surface, null);
+        if (current == menu) anchorElement = anchor;
+    }
+    static void Present(UIElement anchor, Window menu, Border surface, List<Button>? rows)
+    {
         var at = anchor.PointToScreen(new Point(anchor.RenderSize.Width / 2, 0));
         var screen = Forms.Screen.FromPoint(new Drawing.Point((int)at.X, (int)at.Y)).Bounds;
         double scale = VisualTreeHelper.GetDpi(anchor).DpiScaleX;
@@ -168,7 +189,7 @@ internal static class Menus
                 Dismiss();
                 if (IsWindow(previous) && !IsIconic(previous)) SetForegroundWindow(previous);
             }
-            else if ((e.Key == Key.Up || e.Key == Key.Down) && rows.Count > 0)
+            else if ((e.Key == Key.Up || e.Key == Key.Down) && rows != null && rows.Count > 0)
             {
                 int index = rows.FindIndex(r => r.IsKeyboardFocused);
                 int next = e.Key == Key.Down ? (index + 1) % rows.Count : (index <= 0 ? rows.Count : index) - 1;

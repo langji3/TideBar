@@ -105,8 +105,7 @@ internal sealed partial class Controller
         if (!compact)
         {
             entries.Add(Entry.Line);
-            entries.Add(new("任务栏设置", () => Options(Anchor(key)), "\uE713"));
-            entries.Add(new("退出并恢复系统任务栏", Exit, "\uE711"));
+            entries.Add(new("TideBar 设置", () => Options(Anchor(key)), "\uE713"));
         }
         return entries;
     }
@@ -149,26 +148,5 @@ internal sealed partial class Controller
     {
         prefs.Save(); Motion = prefs.Animations;
         groups = Desktop.Build(clients, pins, order.ToArray(), prefs); Layout(true);
-    }
-    void Options(UIElement target)
-    {
-        var items = new List<Entry>
-        {
-            new("TideBar",null,"\uE91B",preview?"预览":"主显示器",Emphasis:true),
-            Entry.Line,
-            new("小巧",()=>{prefs.Slot=36;Reload();},Hint:"18 / 36",Checked:prefs.Slot==36),
-            new("标准",()=>{prefs.Slot=40;Reload();},Hint:"20 / 40",Checked:prefs.Slot==40),
-            new("宽松",()=>{prefs.Slot=46;Reload();},Hint:"23 / 46",Checked:prefs.Slot==46),
-            Entry.Line,
-            new("显示天气",()=>{prefs.Weather=!prefs.Weather;Reload();},Checked:prefs.Weather),
-            new("半透明背景",()=>{prefs.Blur=!prefs.Blur;Reload();},Checked:prefs.Blur),
-            new("交互动效",()=>{prefs.Animations=!prefs.Animations;Reload();},Checked:prefs.Animations),
-            new("底部间距",()=>{prefs.Gap=prefs.Gap switch{8=>12,12=>16,16=>4,_=>8};Reload();},"\uE74A",prefs.Gap.ToString()),
-            new("跟随系统排列",()=>{prefs.Order.Clear();Reload();},"\uE8B1"),
-            Entry.Line
-        };
-        if (!preview) items.Add(new("暂时显示系统任务栏", Reveal, "\uE7F4", HotShow ? "Ctrl Alt F9" : "13 秒"));
-        items.Add(new(preview ? "关闭预览" : "退出并恢复系统任务栏", Exit, "\uE711", HotExit ? "Ctrl Alt F10" : ""));
-        Menus.Show(target, items);
     }
 }
