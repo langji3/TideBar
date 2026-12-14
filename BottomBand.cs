@@ -4,25 +4,16 @@ namespace TideBar;
 // position are physical pixels, so a fractional scale must never round them up.
 internal readonly record struct BottomBand(int Top, int Height)
 {
-    internal const int Normal = 48;
     internal const int Compact = 40;
     internal bool Hidden => Height == 0;
 
     internal static BottomBand Fit(int bottom, int safeTop, double scale, int gap)
     {
         int available = bottom - safeTop;
-        int normal = (int)Math.Round(Normal * scale);
-        int requested = (int)Math.Round(gap * scale);
-        if (available >= normal + requested)
-            return new(bottom - normal - requested, Normal);
-
-        // Leave a breathing space above and below the strip instead of pushing
-        // it to the very bottom. The icon size and the horizontal pitch stay fixed.
-        int height = (int)Math.Min(Normal, Math.Max(Compact, Math.Floor(available / scale) - 8));
-        int pixels = (int)Math.Round(height * scale);
+        int pixels = (int)Math.Round(Compact * scale);
         if (pixels > available) return new(bottom, 0);
-        int inset = Math.Min(requested, (available - pixels) / 2);
-        return new(bottom - pixels - inset, height);
+        int inset = Math.Min((int)Math.Round(gap * scale), available - pixels);
+        return new(bottom - pixels - inset, Compact);
     }
 
     internal static bool Touches(Drawing.Rectangle window, Drawing.Rectangle strip) =>
@@ -39,10 +30,18 @@ internal readonly record struct BottomBand(int Top, int Height)
         double scale, int gap, int dockX, int dockWidth, int trayX, int trayWidth,
         IEnumerable<Client> clients, nint foreground)
     {
-        int normal = (int)Math.Round(Normal * scale);
-        int top = screen.Bottom - normal - (int)Math.Round(gap * scale);
-        var dock = new Drawing.Rectangle(dockX, top, dockWidth, normal);
-        var tray = new Drawing.Rectangle(trayX, top, trayWidth, normal);
+        // With a reserved taskbar area, geometry must depend only on the
+        // monitor and the user's preference, never on window transitions.
+        var fixedBand = Fit(screen.Bottom, work.Bottom, scale, gap);
+        if (!fixedBand.Hidden) return fixedBand;
+
+        // Auto-hide or an unusually thin work-area reservation: show the same
+        // compact strip over empty desktop, otherwise yield to the app.
+        var floating = Fit(screen.Bottom, screen.Top, scale, gap);
+        int top = floating.Top;
+        int height = (int)Math.Round(Compact * scale);
+        var dock = new Drawing.Rectangle(dockX, top, dockWidth, height);
+        var tray = new Drawing.Rectangle(trayX, top, trayWidth, height);
         int limit = top;
 
         void Include(nint hwnd)
@@ -63,6 +62,6 @@ internal readonly record struct BottomBand(int Top, int Height)
             if (limit >= work.Bottom) break;
             if (client.Hwnd != foreground) Include(client.Hwnd);
         }
-        return Fit(screen.Bottom, limit, scale, gap);
+        return limit > top ? fixedBand : floating;
     }
 }

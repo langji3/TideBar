@@ -163,7 +163,7 @@ internal sealed partial class Controller : IDisposable
             // on demand while the pointer is at the edge or interacting with us.
             bool atEdge = GetCursorPos(out var pointer) && screen.Contains(pointer) &&
                 pointer.Y >= screen.Bottom - (shownBand is { Hidden: false } ?
-                    (int)Math.Ceiling((BottomBand.Normal + prefs.Gap + 3) * dpi) : 2);
+                    (int)Math.Ceiling((BottomBand.Compact + prefs.Gap + 3) * dpi) : 2);
             if (atEdge || Menus.Open || Mouse.Captured != null)
                 band = BottomBand.Fit(screen.Bottom, screen.Top, dpi, prefs.Gap);
         }

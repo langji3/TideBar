@@ -13,7 +13,7 @@ internal sealed class FloatingWindow : Window
         ShowInTaskbar = Inspect; ShowActivated = false; Focusable = false;
         Topmost = true; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        Left = 0; Top = 0; Width = 32; Height = 48; AllowsTransparency = true; Background = Brushes.Transparent;
+        Left = 0; Top = 0; Width = 32; Height = BottomBand.Compact; AllowsTransparency = true; Background = Brushes.Transparent;
         Content = Panel = new Strip(tray);
         Handle = new WindowInteropHelper(this).EnsureHandle();
         if (!Inspect) SetStyle(Handle, -20, Style(Handle, -20) | 0x08000080);
@@ -29,7 +29,6 @@ internal sealed class FloatingWindow : Window
         glass = glass && !SystemParameters.HighContrast && !SystemParameters.IsRemoteSession;
         if (placement == (x, y, w, h, glass) && Opened && GetWindowRect(Handle, out var rect)
             && rect.Left == x && rect.Top == y && rect.Width == w && rect.Height == h) return;
-        Panel.FitHeight(height);
         Width = Panel.Length; Height = height; Left = x / scale; Top = y / scale;
         // Keep every pixel in the same per-pixel alpha layer. A compositor accent
         // on the HWND can tint even fully transparent pixels outside WPF's clip.

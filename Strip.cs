@@ -22,7 +22,7 @@ internal sealed class Tile : Grid
         CornerRadius = new(1.3),
         VerticalAlignment = VerticalAlignment.Bottom,
         HorizontalAlignment = HorizontalAlignment.Center,
-        Margin = new(0, 0, 0, 3.5),
+        Margin = new(0, 0, 0, 1.5),
         Opacity = 0,
         IsHitTestVisible = false
     };
@@ -39,7 +39,7 @@ internal sealed class Tile : Grid
     {
         owner = strip;
         Model = model;
-        FitHeight(strip.Height);
+        Height = strip.Height;
         Background = Brushes.Transparent;
         contents.IsHitTestVisible = false;
         contents.RenderTransformOrigin = new(.5, .5);
@@ -108,15 +108,9 @@ internal sealed class Tile : Grid
         MouseUp += (_, e) => { if (e.ChangedButton == MouseButton.Middle) { tip.IsOpen = false; Model.Middle?.Invoke(); e.Handled = true; } };
         MouseWheel += (_, e) => { if (Model.Wheel != null) { Model.Wheel(e.Delta); e.Handled = true; } };
     }
-    public void FitHeight(double height)
-    {
-        Height = height;
-        marker.Margin = new(0, 0, 0, height < BottomBand.Normal ? 1.5 : 3.5);
-    }
     public void Bind(Cell model, bool refresh)
     {
         Model = model; Width = model.Width;
-        if (Height != owner.Height) FitHeight(owner.Height);
         UpdateTooltip(model.Tooltip);
         if (refresh) SetVisual(model.Visual());
     }
@@ -176,7 +170,7 @@ internal sealed class Strip : Grid
     readonly Border selection, hover;
     readonly Border dragHint = new() { Height = 23, Width = 2, Background = Mint, CornerRadius = new(1), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Hidden, IsHitTestVisible = false };
     readonly int inset;
-    public readonly StackPanel Row = new() { Orientation = Orientation.Horizontal, Height = 48, HorizontalAlignment = HorizontalAlignment.Left };
+    public readonly StackPanel Row = new() { Orientation = Orientation.Horizontal, Height = BottomBand.Compact, HorizontalAlignment = HorizontalAlignment.Left };
     public bool IsTray { get; }
     public Action Options = () => { };
     public Action<string, string> Move = (_, _) => { };
@@ -184,7 +178,7 @@ internal sealed class Strip : Grid
     public IEnumerable<Tile> Tiles => Row.Children.OfType<Tile>();
     public Strip(bool tray)
     {
-        IsTray = tray; inset = tray ? 7 : 6; Height = 48; Width = 48; UseLayoutRounding = false;
+        IsTray = tray; inset = tray ? 7 : 6; Height = BottomBand.Compact; Width = 48; UseLayoutRounding = false;
         Background = Brushes.Transparent;
         selection = Glow(Gradient("#2420F2CA", "#1B72DAC9"), Paint("#3489FFDF"));
         hover = Glow(Gradient("#22FFFFFF", "#18DEFFFF"), Paint("#19FFFFFF"));
@@ -194,14 +188,6 @@ internal sealed class Strip : Grid
         MouseDown += (_, _) => Menus.Close();
         MouseRightButtonUp += (_, e) => { if (!e.Handled) Options(); };
         Surface(false);
-    }
-    public void FitHeight(int height)
-    {
-        if (Height == height) return;
-        Height = Row.Height = height;
-        selection.Height = hover.Height = Math.Min(36, height - 8);
-        selection.CornerRadius = hover.CornerRadius = new(Radius - (height - selection.Height) / 2);
-        foreach (var tile in Tiles) tile.FitHeight(height);
     }
     protected override Size ArrangeOverride(Size available)
     {
@@ -220,8 +206,8 @@ internal sealed class Strip : Grid
         : Gradient("#FF0C2524", "#FF081D1C");
     static Border Glow(Brush fill, Brush edge) => new()
     {
-        CornerRadius = new(12),
-        Height = 36,
+        CornerRadius = new(14),
+        Height = 32,
         Width = 36,
         Background = fill,
         HorizontalAlignment = HorizontalAlignment.Left,

@@ -164,13 +164,16 @@ internal static class Menus
         {
             if (current == menu) Close();
         }
-        menu.Deactivated += (_, _) =>
+        void OutsideClick()
         {
             if (current != menu) return;
-            lastDismissed = new(anchor);
+            lastDismissed = new(anchorElement ?? anchor);
             dismissedAt = Uptime.ElapsedMilliseconds;
             Dismiss();
-        };
+        }
+        var dismissal = new MenuDismissal(hwnd, OutsideClick);
+        menu.Deactivated += (_, _) => OutsideClick();
+        menu.Closing += (_, _) => dismissal.Dispose();
         menu.Closed += (_, _) =>
         {
             anchor.IsVisibleChanged -= AnchorVisibilityChanged;

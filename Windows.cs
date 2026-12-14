@@ -196,7 +196,11 @@ internal sealed class Preferences
     [DataMember] public bool Animations { get; set; } = true;
     [DataMember] public bool Blur { get; set; } = true;
     [DataMember] public int Slot { get; set; } = 40;
-    [DataMember] public int Gap { get; set; } = 8;
+    // Preserve the four existing setting positions. Earlier releases stored
+    // the larger desktop gap, twice the compact inset for the default preset.
+    [DataMember(Name = "Gap")]
+    int StoredGap { get => Gap * 2; set => Gap = ClampValue(value / 2, 2, 8); }
+    public int Gap { get; set; } = 4;
     static string Filename => Path.Combine(AppLog.Folder, "settings.json");
     internal static Preferences Load(string? filePath = null)
     {
@@ -206,7 +210,7 @@ internal sealed class Preferences
             if (!File.Exists(path)) return new();
             using var file = File.OpenRead(path);
             if (new DataContractJsonSerializer(typeof(Preferences)).ReadObject(file) is Preferences { Added: not null, Removed: not null, Order: not null } p)
-            { p.Slot = ClampValue(p.Slot, 36, 48); p.Gap = ClampValue(p.Gap, 4, 20); return p; }
+            { p.Slot = ClampValue(p.Slot, 36, 48); if (p.Gap == 0) p.Gap = 4; return p; }
         }
         catch { AppLog.Write("Settings unavailable, using defaults"); }
         return new();

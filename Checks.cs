@@ -69,10 +69,12 @@ internal sealed partial class Controller
         CheckWorkArea(lines);
         string config = Path.Combine(dir, "test-" + Guid.NewGuid().ToString("N") + ".json");
         var test = new Preferences { Added = [new Pin("sample", "a", "测试", "shell:AppsFolder\\sample")], Order = ["sample", "b"], Slot = 46, Weather = false };
-        test.Save(config); test.Gap = 16; test.Save(config);
+        test.Save(config); test.Gap = 8; test.Save(config);
         var restored = Preferences.Load(config);
-        if (restored.Weather || restored.Slot != 46 || restored.Gap != 16 || restored.Added.Single().Name != "测试")
+        if (restored.Weather || restored.Slot != 46 || restored.Gap != 8 || restored.Added.Single().Name != "测试")
             throw new InvalidOperationException("Settings round trip");
+        File.WriteAllText(config, "{\"Added\":[],\"Order\":[],\"Removed\":[],\"Gap\":8,\"Slot\":40}");
+        if (Preferences.Load(config).Gap != 4) throw new InvalidOperationException("Old gap migration");
         File.Delete(config);
         var combined = Desktop.Build([new(1, "b.exe", "", "first", "cls"), new(2, "b.exe", "", "second", "cls")],
             [new Pin("b", "b.exe", "B", "b.exe")], [], restored);
@@ -101,11 +103,8 @@ internal sealed partial class Controller
         }
         foreach (var strip in new[] { Main, Tray })
         {
-            strip.FitHeight(BottomBand.Compact);
-            Write(strip, strip.IsTray ? "compact-tray" : "compact-dock");
             foreach (var tile in strip.Tiles)
                 if (tile.ActualHeight != BottomBand.Compact) throw new InvalidOperationException("Wrong click area");
-            CheckCorners(strip, dir, strip.IsTray ? "compact-tray" : "compact-dock", lines);
         }
         lines.Add($"groups {groups.Count}, pins {pins.Count}, icons {icons.Values.Count(i => i != null)}, tray roles {string.Join(",", shell.Status.Keys)}");
         File.WriteAllLines(Path.Combine(dir, "checks.txt"), lines);
@@ -148,35 +147,34 @@ internal sealed partial class Controller
     }
     void CheckWorkArea(List<string> lines)
     {
-        // The inactive main window may still fill the work area under a dialog.
-        var dockBox = new Drawing.Rectangle(904, 1968, 1312, 96);
-        var statusBox = new Drawing.Rectangle(2398, 1968, 706, 96);
+        var monitor = new Drawing.Rectangle(0, 0, 3120, 2080);
+        var workspace = new Drawing.Rectangle(0, 0, 3120, 1984);
+        var expected = new BottomBand(1992, 40);
+        var dockBox = new Drawing.Rectangle(904, 1992, 1312, 80);
+        var statusBox = new Drawing.Rectangle(2398, 1992, 706, 80);
         int regressionCases = 0;
-        void Expect(int want, params Drawing.Rectangle[] windows)
+        foreach (var window in new[] { workspace, new Drawing.Rectangle(0, 0, 1560, 1984),
+            new Drawing.Rectangle(1560, 0, 1560, 1984), Drawing.Rectangle.Empty })
         {
-            int top = dockBox.Top;
-            foreach (var window in windows) top = BottomBand.Limit(window, dockBox, statusBox, 1984, top);
-            var band = BottomBand.Fit(2080, top, 2, 8);
-            if (band.Top != want) throw new InvalidOperationException($"Expected top {want}, got {band.Top}");
+            if (BottomBand.Touches(window, dockBox) || BottomBand.Touches(window, statusBox))
+                throw new InvalidOperationException("Application overlaps a fixed panel");
+            if (BottomBand.Measure(monitor, workspace, 2, 4, 904, 1312, 2398, 706, clients, 0) != expected)
+                throw new InvalidOperationException("Position depends on active windows");
             regressionCases++;
         }
-        Expect(1968);
-        Expect(1968, new(3120, 0, 1920, 1080), new(0, 0, 3120, 1968));
-        Expect(1968, new Drawing.Rectangle(0, 0, 500, 1984));
-        Expect(1992, new Drawing.Rectangle(0, 0, 3120, 1984));
-        Expect(1992, new(1350, 800, 400, 400), new(0, 0, 3120, 1984));
-        Expect(1992, new(3120, 0, 1920, 1080), new(0, 0, 3120, 1984));
-        Expect(1992, new Drawing.Rectangle(0, 0, 1560, 1984));
-        Expect(1992, new Drawing.Rectangle(2600, 0, 520, 1984));
-        Expect(1992, new Drawing.Rectangle(-16, -16, 3152, 2016));
+        if (BottomBand.Limit(monitor, dockBox, statusBox, 2080, 1992) <= 1992 ||
+            BottomBand.Limit(workspace, dockBox, statusBox, 2080, 1992) != 1992)
+            throw new InvalidOperationException("Unexpected auto-hide boundary");
         foreach (var scale in new[] { 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0 })
-            foreach (var gap in new[] { 4, 8, 12, 16 })
+            foreach (var gap in new[] { 2, 4, 6, 8 })
                 for (int space = 0; space <= 200; space++)
                 {
                     var band = BottomBand.Fit(2081, 2081 - space, scale, gap);
                     int size = (int)Math.Round(band.Height * scale);
                     if (band.Top < 2081 - space || band.Top + size > 2081 ||
-                        band.Hidden != (space < Math.Round(40 * scale))) throw new InvalidOperationException("Overlapping work area");
+                        band.Hidden != (space < Math.Round(40 * scale)) ||
+                        (!band.Hidden && (band.Height != 40 || 2081 - band.Top - size != Math.Min(space - size, Math.Round(scale * gap)))))
+                        throw new InvalidOperationException("Overlapping work area");
                     regressionCases++;
                 }
         lines.Add($"OK: {regressionCases} bottom edge checks including inactive and snapped windows.");

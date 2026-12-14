@@ -80,7 +80,7 @@ internal sealed class SettingsPanel : Border
         root.Children.Add(pages);
 
         appearance.Children.Add(Choice("图标大小", ["小巧", "标准", "宽松"], [36, 40, 46], prefs.Slot, v => prefs.Slot = v));
-        appearance.Children.Add(Choice("底部间距", ["4", "8", "12", "16"], [4, 8, 12, 16], prefs.Gap, v => prefs.Gap = v));
+        appearance.Children.Add(Choice("底部间距", ["2", "4", "6", "8"], [2, 4, 6, 8], prefs.Gap, v => prefs.Gap = v));
         appearance.Children.Add(Rule());
         appearance.Children.Add(Switch("显示天气", prefs.Weather, v => { prefs.Weather = v; reload(); }));
         appearance.Children.Add(Switch("半透明背景", prefs.Blur, v => { prefs.Blur = v; reload(); }));
